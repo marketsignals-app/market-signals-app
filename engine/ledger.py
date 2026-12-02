@@ -27,7 +27,7 @@ EXPIRY_DAYS = {"short": 20, "long": 120}      # trading days before a call count
 MIN_SAMPLE = 30                               # below this, percentages are shown as unreliable
 MIN_GROUP = 10                                # smallest group compared in the component insights
 BANDS = ((25, 40, "25-39"), (40, 60, "40-59"), (60, 1000, "60+"))
-RECENT = 25
+LISTED = 500          # readings listed on the Track record page: every open and settled one up to this many, so its counts and tables agree
 PENDING_LIMIT = 200
 
 
@@ -349,7 +349,7 @@ def summarise(ledger, now_ts):
         "model": MODEL, "min_sample": MIN_SAMPLE, "calls_total": len(current), "older_model_calls": len(ledger.calls) - len(current), "open": len(open_calls), "resolved": len(rows), "void": voids,
         "expiry_days": EXPIRY_DAYS, "overall": overall, "last_90_days": last90, "by_group": by_group, "by_score_band": by_band,
         "by_market": by_market, "components": insights, "suggestions": notes,
-        "recent": [recent_row(r) for r in reversed(rows[-RECENT:])],
+        "recent": [recent_row(r) for r in reversed(rows[-LISTED:])],
         "open_calls": [{"symbol": c["symbol"], "name": c.get("name"), "horizon": c["horizon"], "side": c["side"], "date": c["date"],
-                        "price": c["price"], "target": c["target"], "stop": c["stop"], "currency": c.get("currency")} for c in open_calls[:RECENT]],
+                        "price": c["price"], "target": c["target"], "stop": c["stop"], "currency": c.get("currency")} for c in open_calls[:LISTED]],
     }

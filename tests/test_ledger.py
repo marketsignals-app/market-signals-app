@@ -352,7 +352,7 @@ class SummaryTests(unittest.TestCase):
         rows = [resolved_row("target", 8.0, resolved=f"2026-11-{10 + i:02d}") for i in range(30)]
         s = ledger.summarise(self.ledger_with(rows, [call(price=77.0, id="open1")]), self.NOW)
         self.assertEqual((s["calls_total"], s["open"], s["resolved"]), (31, 1, 30))
-        self.assertEqual(len(s["recent"]), ledger.RECENT)
+        self.assertEqual(len(s["recent"]), 30, "every settled reading is listed, not only the latest few")
         dates = [r["resolved_date"] for r in s["recent"]]
         self.assertEqual(dates, sorted(dates, reverse=True), "newest first")
         self.assertEqual(s["open_calls"][0]["price"], 77.0)
