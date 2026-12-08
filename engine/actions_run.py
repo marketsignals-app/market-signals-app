@@ -38,8 +38,8 @@ def _read(nse, key, url, now, minutes, text=False, getter=http_get):
     return payload, payload is not None
 
 
-def collect(now, now_ts, nse, news_items, quotes, market_of, india_open, movers, names, memory, cfg=None, getter=http_get):
-    """(records, state to remember {"surv_state", "ban_state"}). nse is the shared source-state dict (updated in place). memory has the last surveillance and ban states."""
+def collect(now, now_ts, nse, news_items, quotes, market_of, india_open, movers, names, memory, cfg=None, getter=http_get, stocks=None):
+    """(records, state to remember {"surv_state", "ban_state"}). nse is the shared source-state dict (updated in place). memory has the last surveillance and ban states. stocks is {symbol: stock record} for the evidence behind the circuit warnings."""
     cfg = cfg or {}
     today = now.astimezone(IST).date()
     today_iso = today.isoformat()
@@ -57,7 +57,10 @@ def collect(now, now_ts, nse, news_items, quotes, market_of, india_open, movers,
         upper, got_upper = _read(nse, "bands_upper", BANDS.format(side="upper"), now, 0, getter=getter)
         lower, got_lower = _read(nse, "bands_lower", BANDS.format(side="lower"), now, 0, getter=getter)
         if got_upper or got_lower:
-            records += actions.circuit_records(upper, lower, now_ts, today_iso, min_band=float(circuit.get("min_band", 5)), min_turnover=float(circuit.get("min_turnover_crore", 1)) * 1e7)
+            records += actions.circuit_records(upper, lower, now_ts, today_iso, min_band=float(circuit.get("min_band", 5)), min_turnover=float(circuit.get("min_turnover_crore", 1)) * 1e7, stocks=stocks)
+            if circuit.get("watch", True):
+                records += actions.circuit_watch_records(upper, lower, now_ts, today_iso, stocks, min_band=float(circuit.get("min_band", 5)),
+                                                         min_turnover=float(circuit.get("min_turnover_crore", 1)) * 1e7, min_progress=float(circuit.get("watch_progress", 0.7)))
         if 9 * 60 + 15 <= minutes_of_day <= 10 * 60 + 30:
             records += actions.gap_records(quotes, market_of, now_ts, today_iso, min_gap=float((cfg.get("gaps") or {}).get("min_gap", 3)))
         records += actions.surge_crash_records(movers, names, now_ts, today_iso)

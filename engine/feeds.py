@@ -22,6 +22,7 @@ FEEDS = {
     "surveillance": {"label": "Surveillance and F&O ban", "every": 60, "start": "08:30", "end": "21:30", "days": WEEKDAYS, "kind": "event", "max_age_h": 12},
     "gaps": {"label": "Gaps at the open", "every": 15, "start": "09:20", "end": "10:05", "days": WEEKDAYS, "kind": "event", "max_age_h": 2},
     "action_dates": {"label": "Share actions coming up", "every": 1440, "start": "08:40", "end": "08:40", "days": WEEKDAYS, "grace": 120, "kind": "snapshot"},
+    "circuit_next": {"label": "Circuit watch for the next session", "every": 1440, "start": "15:50", "end": "15:50", "days": WEEKDAYS, "grace": 120, "kind": "snapshot"},
     "ipo_breakout": {"label": "IPO breakouts", "every": 30, **MARKET, "kind": "event", "max_age_h": 3},
     "deals": {"label": "Block deals", "every": 15, **MARKET, "kind": "event", "max_age_h": 6},
     "filings": {"label": "Important filings", "every": 15, "start": "08:00", "end": "22:00", "days": WEEKDAYS, "kind": "event", "max_age_h": 12},

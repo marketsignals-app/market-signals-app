@@ -1178,7 +1178,7 @@
     } catch (err) { S.ann.state = 'failed'; }
     if (S.tab === 'announcements') render();
   }
-  const ANN_TONE = { upper_circuit: 'buy', surge: 'buy', gap_up: 'buy', lower_circuit: 'warn', crash: 'warn', gap_down: 'warn', suspension: 'warn', delisting: 'warn', fo_ban: 'warn', asm: 'warn', gsm: 'warn' };
+  const ANN_TONE = { upper_circuit: 'buy', circuit_watch_up: 'buy', circuit_watch_down: 'warn', surge: 'buy', gap_up: 'buy', lower_circuit: 'warn', crash: 'warn', gap_down: 'warn', suspension: 'warn', delisting: 'warn', fo_ban: 'warn', asm: 'warn', gsm: 'warn' };
   const istParts = (ts) => {
     if (!isNum(ts)) return { day: 'Date unknown', time: '' };
     const d = new Date(ts * 1000);
@@ -1229,6 +1229,13 @@
     const typeOptions = [['ALL', 'Any type']].concat(Object.entries(types).filter(([, t]) => f.group === 'ALL' || t.group === f.group).map(([k, t]) => [k, `${t.label} (${(d.counts || {})[k] || 0})`]));
     const sources = (d.sources || []).map((x) => h('tr', null, h('td', null, x.name), h('td', null, h('span', { class: `tag ${x.ok ? 'buy' : 'warn'}` }, x.ok ? 'Working' : 'Not read yet')),
       h('td', { class: 'small muted hide-sm' }, x.error || (x.fetched_at ? `read ${readStamp(x.fetched_at)}` : ''))));
+    const cl = d.circuit_log;
+    const circuitLine = (label, x) => `${label}: ${x.settled ? `${x.hits} of ${x.settled} reached the circuit${x.range ? ` (95% range ${x.range[0]}% to ${x.range[1]}%)` : ''}` : 'none settled yet'}${x.open ? `, ${x.open} still open` : ''}.`;
+    const circuitNote = cl && cl.watch && (cl.watch.settled + cl.watch.open + cl.next.settled + cl.next.open) ? h('details', { class: 'card' },
+      h('summary', null, h('b', null, 'How the circuit warnings have turned out '), h('span', { class: 'muted small' }, `since ${cl.since}`)),
+      h('p', { class: 'small' }, circuitLine('Heading for a circuit (same day)', cl.watch)), h('p', { class: 'small' }, circuitLine('Watch list for the next session', cl.next)),
+      h('p', { class: 'muted small', style: 'margin-bottom:0' }, (cl.watch.reliable && cl.next.reliable ? '' : 'Fewer than 30 are settled in at least one group, so these rates say little yet. ') +
+        'A warning counts as reached if the stock hit that circuit on the day (or on the next trading day for the watch list). The exchange does not publish the order queue, so no warning is a promise.')) : null;
     const root = h('div', null,
       h('h2', null, 'Announcements and market events ', h('span', { class: 'muted small' }, `updated ${readStamp(d.generated_at)}`)),
       h('p', { class: 'muted small' }, 'Mergers, demergers and schemes, bonus, splits, buybacks and rights, record dates, trading suspensions and delistings, upper and lower circuits, ASM and GSM lists, the F&O ban list, gaps at the open, surges and crashes. Kept for 7 days.'),
@@ -1237,7 +1244,7 @@
         sel('Group', 'group', [['ALL', 'All groups']].concat(groups.map((g) => [g, g]))),
         sel('Type', 'type', typeOptions),
         h('label', { class: 'field' }, h('span', null, 'Stocks in the main list'), h('input', { type: 'checkbox', checked: f.main, onchange: (e) => { f.main = e.target.checked; draw(); } })))),
-      status, list,
+      status, circuitNote, list,
       h('details', { class: 'card' }, h('summary', null, h('b', null, 'Sources '), h('span', { class: 'muted small' }, `${(d.sources || []).filter((x) => x.ok).length} of ${(d.sources || []).length} working`)),
         h('div', { style: 'overflow-x:auto' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Source'), h('th', null, 'State'), h('th', { class: 'hide-sm' }, 'Detail'))), h('tbody', null, sources))),
         h('p', { class: 'muted small', style: 'margin-bottom:0' }, 'Filings and lists come from the NSE and BSE and are official. What kind of announcement it is gets decided by the exchange category, then by fixed phrases, so an unusual wording can be missed. Circuits are worked out from the NSE price bands, gaps, surges and crashes from delayed Yahoo quotes. This is information, not advice.')));

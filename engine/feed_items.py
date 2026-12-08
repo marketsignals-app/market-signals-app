@@ -336,7 +336,8 @@ def volatility_breach_items(records, quotes, india_open, seen, now_ts, today_iso
 
 # ---------- corporate actions, circuits, surveillance, gaps (records from engine/actions.py) ----------
 CORP_TYPES = ("merger", "demerger", "scheme", "open_offer", "bonus", "split", "buyback", "rights", "record_date", "suspension", "delisting")
-LINE_FEEDS = {"upper_circuit": ("circuits", "UPPER CIRCUIT", "#UpperCircuit"), "lower_circuit": ("circuits", "LOWER CIRCUIT", "#LowerCircuit"), "fo_ban": ("surveillance", "F&O BAN", "#FnOBan"),
+LINE_FEEDS = {"upper_circuit": ("circuits", "UPPER CIRCUIT", "#UpperCircuit"), "lower_circuit": ("circuits", "LOWER CIRCUIT", "#LowerCircuit"),
+              "circuit_watch_up": ("circuits", "HEADING FOR UPPER CIRCUIT", "#CircuitWatch"), "circuit_watch_down": ("circuits", "HEADING FOR LOWER CIRCUIT", "#CircuitWatch"), "fo_ban": ("surveillance", "F&O BAN", "#FnOBan"),
               "asm": ("surveillance", "ASM LIST", "#ASM"), "gsm": ("surveillance", "GSM LIST", "#GSM"), "gap_up": ("gaps", "GAP UP AT THE OPEN", "#GapUp"),
               "gap_down": ("gaps", "GAP DOWN AT THE OPEN", "#GapDown")}
 LIMITS = {"corp_actions": 10, "circuits": 15, "surveillance": 10, "gaps": 10}
@@ -374,6 +375,10 @@ def action_alert_items(records, seen, now_ts, baseline=False):
         if kind in ("upper_circuit", "lower_circuit"):
             stats = {"band": r["band"], "price": r["price"], "move_pct": r["move_pct"], "turnover": r["turnover"]}
             text = f"{r['name']} · {r['label']} ({r['band']:g}% band) · \u20b9{r['price']:,.2f} · {r['move_pct']:+.1f}% · turnover \u20b9{r['turnover'] / 1e7:,.1f} cr"
+        elif kind in ("circuit_watch_up", "circuit_watch_down"):
+            stats = {"band": r["band"], "price": r["price"], "move_pct": r["move_pct"], "turnover": r["turnover"], "progress": r["progress"], "limit": r["limit"], "points": r["points"]}
+            text = (f"{r['name']} · {r['title']} · ₹{r['price']:,.2f} · {r['move_pct']:+.1f}% · limit ₹{r['limit']:,.2f} · turnover ₹{r['turnover'] / 1e7:,.1f} cr"
+                    + (f" · {', '.join(r['reasons'])}" if r["reasons"] else " · price and volume only") + (f" · caution: {', '.join(r['cautions'])}" if r["cautions"] else ""))
         elif kind in ("gap_up", "gap_down"):
             stats = {"gap_pct": r["move_pct"], "price": r["price"], "open": r.get("open"), "prev": r.get("prev_close")}
             text = f"{r['name']} · {r['title']} · now \u20b9{r['price']:,.2f}"
@@ -392,6 +397,23 @@ def action_dates_entries(records, today, days=7, limit=12):
         out.append({"kind": "entry", "title": "SHARE ACTIONS COMING UP", "heading": f"{r['name']}: {r['label']}, {what} {when.strftime('%d %b')}",
                     "points": [r["title"]] + ([r["detail"]] if r.get("detail") else []) + [f"Source: {r['source']}"], "tags": tags(symbol_tag(r["symbol"]), word_tag(r["label"]), "#ExDate"), "symbol": r["symbol"],
                     "stats": {"label": r["label"], "ex": r.get("ex_date"), "record": r.get("record_date")}})
+    return out
+
+
+def circuit_next_entries(records, today_iso, limit=10):
+    """After the close: the stocks that hit a circuit today or came close to one, with the evidence behind each, as candidates for a circuit in the next session."""
+    from . import actions
+    out = []
+    for c in actions.next_session_candidates(records, today_iso, limit=limit):
+        word = "upper" if c["direction"] == "upper" else "lower"
+        what = f"hit the {word} circuit today" if c["hit"] else f"got {c['progress'] * 100:.0f}% of the way to the {word} circuit today"
+        figures = f"{c['name']} · ₹{c['price']:,.2f} · {c['move_pct']:+.1f}% · turnover ₹{c['turnover'] / 1e7:,.1f} cr" if c.get("price") else c["name"]
+        points = [figures, "Evidence: " + (", ".join(c["reasons"]) if c["reasons"] else "price and volume only")]
+        if c["cautions"]:
+            points.append("Caution: " + ", ".join(c["cautions"]))
+        points.append("A circuit next session is possible, not certain: the order queue is not public.")
+        out.append({"kind": "entry", "title": "CIRCUIT WATCH FOR THE NEXT SESSION", "heading": f"{c['name']}: {what}", "points": points, "tags": tags(symbol_tag(c["symbol"]), "#CircuitWatch"),
+                    "symbol": c["symbol"], "stats": {"direction": c["direction"], "hit": c["hit"], "score": c["score"], "points": c["points"], "turnover": c["turnover"]}})
     return out
 
 

@@ -905,10 +905,14 @@ def run(args):
 
     # corporate actions, circuits, surveillance, gaps, surges and crashes: records for the Announcements tab, and Telegram items for the ones not alerted before
     news_items = [item for rows in news_pool.values() for item in rows]
-    action_records, action_memory = actions_run.collect(now, now_ts, nse, news_items, quotes, market_of, "IN" in open_now, mover_events, names, state, alert_cfg.get("actions"))
+    action_records, action_memory = actions_run.collect(now, now_ts, nse, news_items, quotes, market_of, "IN" in open_now, mover_events, names, state, alert_cfg.get("actions"), stocks=by_record)
     previous_archive = (load_previous(args.prev, "announcements.json") or {}).get("items") or []
     action_archive = actions.merge_archive(previous_archive, action_records, now_ts)
     action_items, action_seen = feed_items.action_alert_items(action_records, state.get("action_seen"), now_ts, baseline="action_seen" not in state)
+    ist_now = now.astimezone(sessions.IST)
+    session_over = ist_now.weekday() < 5 and ist_now.hour * 60 + ist_now.minute >= 15 * 60 + 30 and "IN" not in open_now
+    circuit_log = actions.track_circuit_log(state.get("circuit_log"), action_archive, actions.next_session_candidates(action_archive, today_ist) if session_over else [], today_ist,
+                                            "IN" in open_now, session_over, now_ts)
     print(f"Announcements: {len(action_records)} records this run, {len(action_archive)} kept, {len(action_items)} to alert")
 
     if alert_cfg.get("scheduled_feeds", True):
@@ -968,7 +972,7 @@ def run(args):
             "exchange_data": {"delivery_dates": sorted(delivery)[-3:], "note": "NSE delivery data and bulk/block deals. The exchange order book (bid/ask depth) is not published for free."}}
     new_state = {"seen_alerts": seen, "delivery": delivery, "new_listings": registry,
                  "fundamentals": fund_cache, "ipo_gmp": ipo_cache, "alert_log": alert_log,
-                 "alert_sides": sides, **feed_state, "filing_seen": filing_seen, "regime_seen": regime_label, "health_seen": health_seen, "vol_seen": vol_seen, "action_seen": action_seen, "surv_state": action_memory["surv_state"], "ban_state": action_memory["ban_state"], "universe_sync": sync_state, "analysis_index": analysis_index, "wide_universe": wide_cache, "wide_cursor": wide_cursor, "mover_seen": mover_seen, "index_seen": index_seen,
+                 "alert_sides": sides, **feed_state, "filing_seen": filing_seen, "regime_seen": regime_label, "health_seen": health_seen, "vol_seen": vol_seen, "action_seen": action_seen, "circuit_log": circuit_log, "surv_state": action_memory["surv_state"], "ban_state": action_memory["ban_state"], "universe_sync": sync_state, "analysis_index": analysis_index, "wide_universe": wide_cache, "wide_cursor": wide_cursor, "mover_seen": mover_seen, "index_seen": index_seen,
                  "briefs_sent": {k: v for k, v in briefs_sent.items() if v == today_ist}, "nse_sources": nse, "news_alert_history": {s: v for s, v in news_history.items() if v}, "deal_seen": deal_seen,
                  "live_deals": {k: v for k, v in live_deals.items() if k != "deals"}, "eod_close": closes, "nse_live": {k: v for k, v in live_feed.items() if k != "prices"}, "statements": statements_cache, "news_providers": provider_status, "news_archive": news_archive, "data_health": health, "event_news": event_cache, "official": official_events, "ledger_pending": pending, "reply_queue": queue, "notified_outcomes": notified}
 
@@ -980,7 +984,8 @@ def run(args):
     (out / "data.json").write_text(json.dumps(data, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     (out / "state.json").write_text(json.dumps(new_state, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     announcements = {"v": 1, "generated_at": now.isoformat(timespec="seconds"), "items": action_archive, "counts": actions.counts(action_archive),
-                     "types": {k: {"label": v[0], "group": v[1]} for k, v in actions.TYPES.items()}, "sources": actions_run.source_status(nse)}
+                     "types": {k: {"label": v[0], "group": v[1]} for k, v in actions.TYPES.items()}, "sources": actions_run.source_status(nse),
+                     "circuit_log": actions.circuit_log_summary(circuit_log)}
     (out / "announcements.json").write_text(json.dumps(announcements, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     if ai_scores:                                # the scores the build used, kept so a failed read of the data branch next run still has them
         (out / "news_ai.json").write_text(json.dumps({"v": 1, "model": (ai_meta or {}).get("model"), "generated_at": (ai_meta or {}).get("generated_at"), "scores": ai_scores},

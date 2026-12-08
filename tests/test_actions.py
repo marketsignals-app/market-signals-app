@@ -57,6 +57,148 @@ class CorporateActionTests(unittest.TestCase):
         self.assertEqual(len(a.upcoming_dates(a.corporate_action_records(self.ROWS, TS), date(2026, 11, 23), 8)), 2)
 
 
+class CircuitWatchTests(unittest.TestCase):
+    """Warnings for stocks heading for the band: price and turnover from the NSE list, evidence from what the app knows of the stock."""
+
+    def row(self, symbol, ltp, change, band, turnover=3e7):
+        return {"symbol": symbol, "series": "EQ", "ltp": str(ltp), "change": str(change), "priceBand": str(band), "turnovercsv": turnover}
+
+    def stock(self, **extra):
+        base = {"price": 110.0, "short": {"score": 45, "label": "Strong Buy"}, "news": {"score": 0.4, "items": [{"title": "x"}]}, "patterns": [{"name": "Breakout", "bias": "bullish"}],
+                "pressure": {"label": "Buying pressure"}, "indicators": {"sma50": 100.0, "sma200": 95.0}, "fundamentals": {"profit_margin": 0.1, "revenue_growth": 0.2}}
+        base.update(extra)
+        return base
+
+    def watch(self, upper=None, lower=None, stocks=None, **kw):
+        return a.circuit_watch_records({"AllSec": {"data": upper or []}}, {"AllSec": {"data": lower or []}}, TS, TODAY, stocks, **kw)
+
+    def test_a_stock_most_of_the_way_to_the_band_with_evidence_is_warned_about(self):
+        rows = self.watch([self.row("UP", 118.0, 18.0, 20)], stocks={"UP.NS": self.stock()})
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r["type"], r["progress"], r["limit"], r["points"]), ("circuit_watch_up", 0.9, 120.0, 6))
+        self.assertIn("breakout pattern", r["detail"])
+
+    def test_a_stock_at_the_limit_is_a_circuit_not_a_warning(self):
+        self.assertEqual(self.watch([self.row("UP", 120.0, 20.0, 20)], stocks={"UP.NS": self.stock()}), [])
+
+    def test_too_little_progress_or_a_move_the_wrong_way_is_not_warned_about(self):
+        rows = self.watch([self.row("SLOW", 112.0, 12.0, 20), self.row("WRONG", 95.0, -5.0, 20)], stocks={"SLOW.NS": self.stock(), "WRONG.NS": self.stock()})
+        self.assertEqual(rows, [], "60% of the band is below the 70% line, and a fall on the upper list is no upper-circuit warning")
+
+    def test_a_followed_stock_without_evidence_for_the_direction_is_left_out(self):
+        bare = {"price": 110.0}
+        self.assertEqual(self.watch([self.row("UP", 118.0, 18.0, 20)], stocks={"UP.NS": bare}), [])
+        bearish = self.stock(short={"score": -50, "label": "Strong Sell"}, news={"score": -0.5, "items": [{"t": 1}]}, patterns=[{"name": "Breakdown", "bias": "bearish"}],
+                             pressure={"label": "Selling pressure"}, indicators={"sma50": 130.0, "sma200": 140.0}, fundamentals={"profit_margin": 0.1})
+        self.assertEqual(self.watch([self.row("UP", 118.0, 18.0, 20)], stocks={"UP.NS": bearish}), [], "everything points down, so a rise to the upper circuit has no support")
+
+    def test_a_lower_circuit_warning_reads_the_evidence_the_other_way(self):
+        weak = self.stock(price=80.0, short={"score": -40, "label": "Sell"}, news={"score": -0.3, "items": [{"t": 1}]}, patterns=[{"name": "Breakdown", "bias": "bearish"}],
+                          pressure={"label": "Selling pressure"}, indicators={"sma50": 100.0, "sma200": 110.0}, fundamentals={"profit_margin": -0.05})
+        rows = self.watch(lower=[self.row("DN", 82.0, -18.0, 20)], stocks={"DN.NS": weak})
+        self.assertEqual([(r["type"], r["progress"]) for r in rows], [("circuit_watch_down", 0.9)])
+        self.assertIn("loss-making company", rows[0]["reasons"])
+
+    def test_a_loss_making_company_heading_up_carries_a_caution(self):
+        rows = self.watch([self.row("UP", 118.0, 18.0, 20)], stocks={"UP.NS": self.stock(fundamentals={"profit_margin": -0.2})})
+        self.assertEqual(rows[0]["cautions"], ["loss-making on the last reported year"])
+
+    def test_a_stock_the_app_does_not_follow_needs_more_progress_and_turnover(self):
+        self.assertEqual(self.watch([self.row("UNK", 118.0, 18.0, 20, turnover=2e8)]) [0]["reasons"], [], "90% of the band on 20 crore: price and volume alone")
+        self.assertEqual(self.watch([self.row("A", 116.0, 16.0, 20, turnover=2e8)]), [], "80% is under the 85% line for an unfollowed stock")
+        self.assertEqual(self.watch([self.row("B", 118.0, 18.0, 20, turnover=3e7)]), [], "3 crore is under the 10 crore line for an unfollowed stock")
+
+    def test_small_bands_and_thin_trading_are_left_out_and_bad_rows_do_not_raise(self):
+        rows = self.watch([self.row("TWO", 101.8, 1.8, 2), self.row("TINY", 118.0, 18.0, 20, turnover=1e6), {"symbol": "X"}, {"ltp": "abc"}, "junk"], stocks={"TWO.NS": self.stock(), "TINY.NS": self.stock()})
+        self.assertEqual(rows, [])
+
+    def test_the_strongest_warning_comes_first_and_the_alert_line_names_the_evidence(self):
+        records = self.watch([self.row("A", 116.0, 16.0, 20), self.row("B", 119.0, 19.0, 20)], stocks={"A.NS": self.stock(), "B.NS": self.stock(patterns=[])})
+        self.assertEqual([r["symbol"] for r in records], ["A.NS", "B.NS"], "more evidence first")
+        items, _ = fi.action_alert_items(records, {}, TS)
+        self.assertEqual(items[0]["title"], "HEADING FOR UPPER CIRCUIT")
+        self.assertIn("breakout pattern", items[0]["text"])
+
+    def test_a_warning_is_one_record_per_stock_and_day(self):
+        first = self.watch([self.row("UP", 118.0, 18.0, 20)], stocks={"UP.NS": self.stock()})
+        again = self.watch([self.row("UP", 119.0, 19.0, 20)], stocks={"UP.NS": self.stock()})
+        self.assertEqual(first[0]["id"], again[0]["id"])
+
+
+class CircuitLogTests(unittest.TestCase):
+    """The list for the next session and the record of how circuit warnings turned out."""
+
+    def rec(self, kind, symbol, day=TODAY, **extra):
+        base = {"id": f"{kind}-{symbol}-{day}", "type": kind, "symbol": symbol + ".NS", "name": symbol, "date": day, "ts": TS, "band": 20, "price": 120.0, "move_pct": 20.0,
+                "turnover": 3e8, "points": 2, "reasons": ["breakout pattern"], "cautions": []}
+        base.update(extra)
+        return base
+
+    def test_candidates_are_ranked_by_evidence_and_a_hit_and_its_warning_are_one_stock(self):
+        records = [self.rec("circuit_watch_up", "AAA", progress=0.9, points=3), self.rec("upper_circuit", "AAA", points=2), self.rec("circuit_watch_up", "BBB", progress=0.88, points=1, turnover=3e7),
+                   self.rec("upper_circuit", "CCC", points=0, reasons=[], turnover=3e7), self.rec("upper_circuit", "OLD", day="2026-11-20")]
+        got = a.next_session_candidates(records, TODAY)
+        self.assertEqual([(c["symbol"], c["score"], c["hit"]) for c in got], [("AAA.NS", 6, True)], "BBB (score 1), CCC (2) and a hit from another day are not candidates")
+        self.assertEqual(got[0]["points"], 3, "the best evidence of the two records is kept")
+
+    def test_a_big_hit_without_evidence_still_qualifies_on_turnover(self):
+        records = [self.rec("upper_circuit", "BIG", points=0, reasons=[], turnover=3e8)]
+        self.assertEqual([c["symbol"] for c in a.next_session_candidates(records, TODAY)], ["BIG.NS"], "2 for the hit and 1 for 20 crore of trading")
+
+    def test_a_warning_is_a_hit_the_same_day_it_reaches_the_circuit_and_a_miss_once_the_day_is_over(self):
+        watch = self.rec("circuit_watch_up", "AAA", progress=0.9)
+        log = a.track_circuit_log(None, [watch], [], TODAY, True, False, TS)
+        self.assertEqual(next(iter(log["alerts"].values()))["result"], "open")
+        log = a.track_circuit_log(log, [watch, self.rec("upper_circuit", "AAA")], [], TODAY, True, False, TS)
+        self.assertEqual(next(iter(log["alerts"].values()))["result"], "hit")
+        miss = a.track_circuit_log(a.track_circuit_log(None, [watch], [], TODAY, True, False, TS), [watch], [], TODAY, False, True, TS)
+        self.assertEqual(next(iter(miss["alerts"].values()))["result"], "miss", "the session is over and it never got there")
+        wrong_way = a.track_circuit_log(a.track_circuit_log(None, [watch], [], TODAY, True, False, TS), [watch, self.rec("lower_circuit", "AAA")], [], TODAY, True, False, TS)
+        self.assertEqual(next(iter(wrong_way["alerts"].values()))["result"], "open", "a lower circuit does not make an upper-circuit warning right")
+
+    def test_a_next_session_candidate_is_judged_on_the_next_open_day(self):
+        candidates = a.next_session_candidates([self.rec("upper_circuit", "AAA")], TODAY)
+        log = a.track_circuit_log(None, [self.rec("upper_circuit", "AAA")], candidates, TODAY, False, True, TS)
+        entry = next(v for v in log["alerts"].values() if v["kind"] == "next")
+        self.assertEqual(entry["result"], "open", "no later open day has been seen yet")
+        log = a.track_circuit_log(log, [], [], "2026-11-24", True, False, TS)
+        self.assertEqual(next(v for v in log["alerts"].values() if v["kind"] == "next")["result"], "open", "the next day is not over")
+        hit = a.track_circuit_log(log, [self.rec("upper_circuit", "AAA", day="2026-11-24")], [], "2026-11-24", True, False, TS)
+        self.assertEqual(next(v for v in hit["alerts"].values() if v["kind"] == "next")["result"], "hit")
+        miss = a.track_circuit_log(log, [], [], "2026-11-24", False, True, TS)
+        self.assertEqual(next(v for v in miss["alerts"].values() if v["kind"] == "next")["result"], "miss")
+
+    def test_listing_again_the_same_day_does_not_double_count_and_old_entries_are_dropped(self):
+        candidates = a.next_session_candidates([self.rec("upper_circuit", "AAA")], TODAY)
+        once = a.track_circuit_log(None, [], candidates, TODAY, False, True, TS)
+        twice = a.track_circuit_log(once, [], candidates, TODAY, False, True, TS)
+        self.assertEqual(len(twice["alerts"]), 1)
+        old = {"alerts": {"x": {"kind": "watch", "symbol": "Z.NS", "direction": "upper", "day": "2026-08-01", "result": "miss"}}, "days": []}
+        self.assertEqual(a.track_circuit_log(old, [], [], TODAY, True, False, TS)["alerts"], {})
+
+    def test_the_summary_counts_settled_warnings_and_says_when_there_are_too_few(self):
+        log = {"alerts": {str(i): {"kind": "watch", "symbol": "A.NS", "direction": "upper", "day": TODAY, "result": "hit" if i < 3 else "miss" if i < 10 else "open"} for i in range(12)}}
+        got = a.circuit_log_summary(log)["watch"]
+        self.assertEqual((got["settled"], got["hits"], got["open"], got["reliable"]), (10, 3, 2, False))
+        self.assertEqual(len(got["range"]), 2)
+        self.assertIsNone(a.circuit_log_summary(None)["watch"]["range"])
+
+    def test_the_next_session_entries_name_the_evidence_and_say_it_is_not_certain(self):
+        entries = fi.circuit_next_entries([self.rec("upper_circuit", "AAA", points=3, reasons=["breakout pattern", "news tone is positive"], cautions=["loss-making on the last reported year"])], TODAY)
+        self.assertEqual(len(entries), 1)
+        text = " ".join(entries[0]["points"])
+        self.assertIn("breakout pattern, news tone is positive", text)
+        self.assertIn("Caution: loss-making", text)
+        self.assertIn("possible, not certain", text)
+        self.assertEqual(entries[0]["heading"], "AAA: hit the upper circuit today")
+        self.assertEqual(fi.circuit_next_entries([], TODAY), [])
+
+    def test_the_next_session_feed_exists_and_runs_after_the_close(self):
+        self.assertIn("circuit_next", feeds.settings())
+        self.assertEqual(feeds.FEEDS["circuit_next"]["start"], "15:50")
+
+
 class CircuitTests(unittest.TestCase):
     def row(self, symbol, ltp, change, band, turnover=3e7, series="EQ"):
         return {"symbol": symbol, "series": series, "ltp": str(ltp), "change": str(change), "priceBand": str(band), "turnovercsv": turnover}

@@ -214,7 +214,7 @@
     bonus: 'share_actions', split: 'share_actions', buyback: 'share_actions', rights: 'share_actions', record_date: 'share_actions',
     merger: 'mergers', demerger: 'mergers', scheme: 'mergers', open_offer: 'mergers',
     suspension: 'restrictions', delisting: 'restrictions', fo_ban: 'restrictions', asm: 'restrictions', gsm: 'restrictions',
-    upper_circuit: 'circuits', lower_circuit: 'circuits', gap_up: 'moves', gap_down: 'moves', surge: 'moves', crash: 'moves',
+    upper_circuit: 'circuits', lower_circuit: 'circuits', circuit_watch_up: 'circuits', circuit_watch_down: 'circuits', gap_up: 'moves', gap_down: 'moves', surge: 'moves', crash: 'moves',
   };
   const TYPE_OF_EVENT = { ex_dividend: 'dividend', earnings: 'results', split: 'share_actions', bonus: 'share_actions' };
   const defaultPrefs = () => Object.fromEntries(TYPES.map((t) => [t.key, true]));

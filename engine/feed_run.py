@@ -16,7 +16,7 @@ KIND_ORDER = {"signal": 0, "mover": 0, "ipo": 0, "deal": 0, "filing": 0, "news":
 FEED_TAG = {"readings": "#Readings", "movers": "#Movers", "ipo_breakout": "#IPOBreakout", "deals": "#BlockDeals", "filings": "#Filings", "news": "#News", "indexes": "#Indexes",
             "commodities": "#Commodities", "sectors": "#Sectors", "news_digest": "#NewsDigest", "ipo_upcoming": "#UpcomingIPO", "events_today": "#Events", "weekly": "#Weekly",
             "bulk_deals": "#BulkDeals", "volatility": "#VolatilityBreaches", "circuits": "#Circuits", "corp_actions": "#CorporateActions", "surveillance": "#Surveillance",
-            "gaps": "#Gaps", "action_dates": "#ExDates"}
+            "gaps": "#Gaps", "action_dates": "#ExDates", "circuit_next": "#CircuitWatch"}
 
 
 def _side_now(record, horizon):
@@ -72,6 +72,8 @@ def build_snapshot(name, src, now, today_iso):
             return feed_items.weekly_entries(src.get("track_record"), src.get("learning"), src.get("health"))
         elif name == "action_dates":
             return feed_items.action_dates_entries(src.get("actions_archive"), datetime.fromisoformat(today_iso).date())
+        elif name == "circuit_next":
+            return feed_items.circuit_next_entries(src.get("actions_archive"), today_iso)
         elif name == "bulk_deals":
             payload = src["bulk_payload"]() if callable(src.get("bulk_payload")) else None
             return feed_items.bulk_deal_items(payload, src.get("today_label"), src.get("names"))
