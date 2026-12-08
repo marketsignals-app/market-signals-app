@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import digest, event_news, events, market as market_view, ratios, verify
+from . import ipo_rhp_data
 from . import actions, actions_run, alert_memory, digest_feeds, feed_items, feed_run, feeds, ledger_git, manifest, ai_sentiment, catalog, data_learning, evidence, learning, news_ai, news_intel, news_sources, nse_live, sentiment, provenance, statements, universe_sync, alerts, backtest, costs, deals_live, sessions, wide, discover, membership as index_membership, official, dividends, exchange, fetch, fundamentals, ipo_gmp, ledger, news, patterns, risk, signals, tracking
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -763,6 +764,8 @@ def run(args):
     ipos.update({"india": india, "india_ok": india_ok,
                  "india_source": {"name": "Investorgain", "url": ipo_gmp.URL, "fetched_at": india_at}})
     print(f"India IPOs: {len(india)} rows ({'fresh' if india_ok else 'unavailable or old'})")
+    rhp_filings, rhp_at = ipo_rhp_data.load_facts(repo_name, load_previous(args.prev, "ipo_rhp.json"))      # figures read from SEBI filings by ipo-rhp.yml; nothing here may stop the build
+    print(f"SEBI filings: {len(rhp_filings)} read, matched to {ipo_rhp_data.attach(india, rhp_filings)} IPO rows")
 
     first_run = not prev_data
     watch = alerts.watched_symbols(alert_cfg.get("symbols", []), {x["symbol"] for x in records})
@@ -982,6 +985,8 @@ def run(args):
     if ai_scores:                                # the scores the build used, kept so a failed read of the data branch next run still has them
         (out / "news_ai.json").write_text(json.dumps({"v": 1, "model": (ai_meta or {}).get("model"), "generated_at": (ai_meta or {}).get("generated_at"), "scores": ai_scores},
                                                      allow_nan=False, separators=(",", ":")), encoding="utf-8")
+    if rhp_filings:                              # same idea for the SEBI filing figures
+        (out / "ipo_rhp.json").write_text(json.dumps({"v": 1, "generated_at": rhp_at, "filings": rhp_filings}, allow_nan=False, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     if learned:                                  # kept in the published site so a failed read of the data branch next run still has the latest table
         (out / "learning.json").write_text(json.dumps(learned, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     manifest.write(out, build_id, data.get("generated_at"))             # last: it lists every file of this build

@@ -1,0 +1,41 @@
+name: IPO filings from SEBI
+
+# Reads SEBI's public listings of Red Herring Prospectuses and draft RHPs, downloads each NEW filing's short abridged prospectus (under 1 MB, never the
+# 5-17 MB full document), extracts the key financial figures and stores them on the 'data' branch (ipo-rhp/facts.json). The 10-minute "Update signals"
+# run only reads that file. Only figures and a link back to SEBI are stored, never document text. A few requests per run, with pauses; the job names
+# itself in the User-Agent. If SEBI is unreachable or a file cannot be read, the job stops cleanly and nothing else changes.
+# Turn it off with the repository variable IPO_RHP = off.
+
+on:
+  schedule:
+    - cron: "25 */6 * * *"           # four times a day, weekends included: SEBI also posts then
+  workflow_dispatch:
+
+permissions:
+  contents: write                    # appends to the 'data' branch; the main branch is never changed
+
+concurrency:
+  group: ipo-rhp
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: ${{ vars.IPO_RHP != 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the PDF reader (only this job needs it)
+        run: pip install --quiet "pypdf>=5,<7"
+
+      - name: Read new filings
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m engine.ipo_rhp_job --publish

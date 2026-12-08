@@ -192,3 +192,30 @@ test('median ignores junk and handles empties', () => {
   assert.equal(IPO.median([null, undefined, -5, 0, NaN, 12]), 12);
   assert.equal(IPO.median([]), null);
 });
+
+const filing = { name: 'Atomberg', kind: 'rhp', filed: '2026-12-07', latest_fy: '2026',
+  fy: { 2024: { revenue: 700.2, pat: -199.08, networth: 250 }, 2025: { revenue: 960.1, pat: -117.41, ebitda: -50 }, 2026: { revenue: 1293.767, ebitda: -33, pat: -148.881, borrowings: 257.5 } },
+  derived: { revenue_growth_pct: 34.8, profit_margin_pct: -11.5, debt_to_networth: 0.62 } };
+
+test('filing figures are laid out newest year first, in crore, losses shown as losses', () => {
+  const s = IPO.rhpSummary(filing);
+  assert.deepEqual(s.years, ['FY2026', 'FY2025', 'FY2024']);
+  assert.equal(s.headline, 'FY2026: revenue ₹1,294 cr, loss ₹149 cr');
+  const revenue = s.rows.find((r) => r.label === 'Revenue');
+  assert.deepEqual(revenue.cells, ['₹1,294 cr', '₹960 cr', '₹700 cr']);
+  assert.deepEqual(s.rows.find((r) => r.label === 'Profit after tax').cells, ['-₹149 cr', '-₹117 cr', '-₹199 cr']);
+  assert.deepEqual(s.rows.find((r) => r.label === 'EBITDA').cells, ['-₹33.0 cr', '-₹50.0 cr', '–']);
+  assert.deepEqual(s.facts, ['Revenue growth +34.8%', 'Profit margin -11.5%', 'Borrowings 0.62x net worth']);
+  assert.equal(s.draft, false);
+});
+
+test('rows with no figure in any year are left out, and a draft filing is marked', () => {
+  const s = IPO.rhpSummary({ kind: 'draft', latest_fy: '2026', fy: { 2026: { revenue: 50, pat: 4.25 } } });
+  assert.deepEqual(s.rows.map((r) => r.label), ['Revenue', 'Profit after tax']);
+  assert.equal(s.headline, 'FY2026: revenue ₹50.0 cr, profit ₹4.3 cr');
+  assert.equal(s.draft, true);
+});
+
+test('missing or empty filing data gives no block instead of a broken one', () => {
+  for (const bad of [null, undefined, {}, { fy: null }, { fy: {} }, { fy: { 2026: {} } }, { fy: { 2026: { revenue: 'x' } } }]) assert.equal(IPO.rhpSummary(bad), null);
+});

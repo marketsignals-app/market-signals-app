@@ -658,3 +658,21 @@ ul.clean.multicol > li { break-inside: avoid; }
 .tends { margin: 0 0 12px; }
 .tends-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
 @media (min-width: 900px) { .tends-list { grid-template-columns: repeat(3, 1fr); gap: 16px; } }
+
+/* Collapsible sections (Market, Track record, IPOs) */
+details.fold { margin: 0 0 6px; border-top: 1px solid var(--line); }
+details.fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; min-height: 44px; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::after { content: "\203A"; flex: 0 0 auto; color: var(--muted); font-size: 22px; transition: transform .15s; }
+details.fold[open] > summary::after { transform: rotate(90deg); }
+details.fold > summary > h2, details.fold > summary > h3 { margin: 8px 0; flex: 1 1 auto; }
+details.fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.foldbody { padding-bottom: 6px; }
+.foldall { margin: 0 0 6px; padding: 6px 12px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--accent); font-size: 13px; cursor: pointer; }
+
+/* Figures from an IPO's SEBI filing, under its row in the IPO table */
+tr.filingrow > td { padding: 0 10px 8px; border-top: 0; }
+details.filing > summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+details.filing > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details.filing table { width: auto; min-width: 280px; margin: 4px 0; }
+details.filing { position: sticky; left: 0; width: min(100%, calc(100vw - 52px)); box-sizing: border-box; }

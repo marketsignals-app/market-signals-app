@@ -1985,6 +1985,24 @@
     return parts;
   }
 
+  /* Under an IPO's row: figures read from the company's own SEBI filing, collapsed by default. Separate from, and not a replacement for, the premium. */
+  function filingRow(row, columns) {
+    const s = IPO.rhpSummary(row.rhp);
+    if (!s) return null;
+    const link = safeUrl(row.rhp.page);
+    return h('tr', { class: 'filingrow' }, h('td', { colspan: columns }, h('details', { class: 'filing' },
+      h('summary', null, h('b', null, 'From the SEBI filing'), s.draft ? h('span', { class: 'tag warn', title: 'A draft filing: the final document may change these figures' }, 'Draft') : null,
+        h('span', { class: 'muted small' }, ' ', s.headline)),
+      h('div', { style: 'overflow-x:auto' }, h('table', null,
+        h('thead', null, h('tr', null, h('th', null, '₹ crore'), s.years.map((y) => h('th', { class: 'num' }, y)))),
+        h('tbody', null, s.rows.map((r) => h('tr', null, h('td', null, r.label), r.cells.map((c) => h('td', { class: 'num' }, c))))))),
+      s.facts.length ? h('p', { class: 'small' }, s.facts.join(' · ')) : null,
+      h('p', { class: 'muted small' }, 'Read automatically from the abridged prospectus the company filed with SEBI',
+        s.filed ? ` (filed ${s.filed})` : '', ': restated figures for the years ended 31 March. ',
+        link ? h('a', { href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the filing on SEBI') : null,
+        '. The reading can be wrong, so check the document before relying on it. This is separate from the unofficial grey-market premium.'))));
+  }
+
   function indiaIpoSection(ipos) {
     const source = ipos.india_source || {};
     const view = (S.ipoView = S.ipoView || { phase: 'active', board: 'ALL' });
@@ -2033,7 +2051,7 @@
       const table = shown.length ? h('div', { class: 'card', style: 'padding:0;overflow-x:auto' }, h('table', null,
         h('thead', null, h('tr', null, ['IPO', 'Status', 'Opens', 'Closes', 'Allotment', 'Listing', 'Price band (upper) and lot', 'GMP per share', 'Est. listing price', 'Est. profit or loss per lot', 'Subscribed', 'Demand']
           .map((x, i) => h('th', { class: (i >= 6 && i <= 10 ? 'num' : '') + (i >= 10 ? ' hide-sm' : '') }, x)))),
-        h('tbody', null, shown.map(tableRow))))
+        h('tbody', null, shown.map((x) => [tableRow(x), filingRow(x.row, 12)]))))
         : h('div', { class: 'empty card' }, rows.length ? 'No IPOs match these filters.' : 'Indian IPO data could not be loaded this time.');
       box.replaceChildren(controls, table);
     };
@@ -2639,7 +2657,38 @@
     if (!S.data) { view.replaceChildren(h('div', { class: 'empty' }, S.error || 'Loading...')); return; }
     const builders = { signals: viewSignals, suggest: viewSuggest, news: viewNews, announcements: viewAnnouncements, alerts: viewAlerts, rules: viewRules, ipo: viewIpo, market: viewMarket, events: viewEvents, track: viewTrack };
     view.replaceChildren((builders[S.tab] || viewSignals)());
+    if (FOLDABLE[S.tab]) foldSections(view, S.tab, FOLDABLE[S.tab]);
     decorateHelp(view);
+  }
+
+  /* Collapsible sections: every heading of a long page opens and closes its part. All start open; what a visitor closes is remembered on this device. */
+  const FOLDABLE = { market: 'h2', ipo: 'h2', track: 'h3' };
+  function foldSections(view, tab, level) {
+    const closed = new Set(store.get('folded.' + tab, []));
+    const folds = [];
+    for (const heading of [...view.querySelectorAll(level)]) {
+      if (!heading.nextSibling || heading.closest('details, summary, table')) continue;
+      const name = heading.textContent.replace(/\s*\(\d+\)|\s*\?\s*$/g, '').trim().slice(0, 60);
+      const body = h('div', { class: 'foldbody' });
+      const box = h('details', { class: 'fold', open: closed.has(name) ? null : 'open' }, h('summary', null), body);
+      box.dataset.name = name;
+      heading.replaceWith(box);
+      box.firstChild.append(heading);
+      for (let next = box.nextSibling; next && next.tagName !== level.toUpperCase() && !(next.querySelector && next.querySelector(level)); next = box.nextSibling) body.append(next);
+      folds.push(box);
+    }
+    if (folds.length < 2) { for (const f of folds) f.replaceWith(f.firstChild.firstChild, ...f.lastChild.childNodes); return; }
+    const save = () => store.set('folded.' + tab, folds.filter((f) => !f.open).map((f) => f.dataset.name));
+    for (const f of folds) {
+      f.addEventListener('toggle', save);
+      f.firstChild.addEventListener('click', (e) => { if (e.target.closest('button, a')) e.preventDefault(); });
+    }
+    const all = h('button', { type: 'button', class: 'foldall', onClick: () => {
+      const collapse = folds.some((f) => f.open);
+      folds.forEach((f) => { f.open = !collapse; });
+      all.textContent = collapse ? 'Expand all sections' : 'Collapse all sections';
+    } }, 'Collapse all sections');
+    view.firstElementChild.insertBefore(all, view.firstElementChild.firstChild);
   }
 
   /* Settings live on the device. A code moves them to another one by hand: no account, no server. */

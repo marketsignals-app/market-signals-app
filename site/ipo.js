@@ -197,5 +197,35 @@
     return { score, label, reasons: parts.map((p) => ({ text: p[1], tone: p[0] > 0.15 ? 'pos' : p[0] < -0.15 ? 'neg' : 'neutral' })) };
   }
 
-  root.IPO = { ipoVerdict, qualityFromFundamentals, median, WEIGHTS, addWorkingDays, timeline, estimate, demand };
+  /* Figures read from the company's SEBI filing (engine/ipo_rhp.py), laid out for display. Amounts arrive in Rs crore per financial year. */
+  const RHP_ROWS = [['revenue', 'Revenue'], ['ebitda', 'EBITDA'], ['pat', 'Profit after tax'], ['networth', 'Net worth'], ['borrowings', 'Borrowings']];
+  const crore = (v) => {
+    const n = num(v);
+    if (n === null) return '–';
+    const a = Math.abs(n);
+    return `${n < 0 ? '-' : ''}₹${a >= 100 ? Math.round(a).toLocaleString('en-IN') : a.toFixed(1)} cr`;
+  };
+  const signedPct = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
+
+  function rhpSummary(rhp) {
+    if (!rhp || typeof rhp.fy !== 'object' || rhp.fy === null) return null;
+    const years = Object.keys(rhp.fy).sort().reverse();
+    const rows = RHP_ROWS
+      .filter(([key]) => years.some((y) => num((rhp.fy[y] || {})[key]) !== null))
+      .map(([key, label]) => ({ label, cells: years.map((y) => crore((rhp.fy[y] || {})[key])) }));
+    if (!rows.length) return null;
+    const d = rhp.derived || {};
+    const facts = [];
+    if (num(d.revenue_growth_pct) !== null) facts.push(`Revenue growth ${signedPct(d.revenue_growth_pct)}`);
+    if (num(d.profit_margin_pct) !== null) facts.push(`Profit margin ${pct(d.profit_margin_pct)}`);
+    if (num(d.ebitda_margin_pct) !== null) facts.push(`EBITDA margin ${pct(d.ebitda_margin_pct)}`);
+    if (num(d.debt_to_networth) !== null) facts.push(`Borrowings ${d.debt_to_networth.toFixed(2)}x net worth`);
+    const latest = rhp.fy[rhp.latest_fy] || rhp.fy[years[0]] || {};
+    const profit = num(latest.pat);
+    const headline = [`FY${rhp.latest_fy || years[0]}`, `revenue ${crore(latest.revenue)}`, profit === null ? null : profit < 0 ? `loss ${crore(-profit)}` : `profit ${crore(profit)}`]
+      .filter(Boolean).join(', ').replace(', revenue', ': revenue');
+    return { headline, years: years.map((y) => `FY${y}`), rows, facts, draft: rhp.kind === 'draft', filed: rhp.filed || null };
+  }
+
+  root.IPO = { ipoVerdict, qualityFromFundamentals, median, WEIGHTS, addWorkingDays, timeline, estimate, demand, rhpSummary };
 })(typeof window !== 'undefined' ? window : module.exports);
