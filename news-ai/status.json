@@ -1,1 +1,1 @@
-{"v":1,"at":"2026-12-08T13:59:17+00:00","model":"openai/gpt-4o-mini","read":9596,"worth_scoring":354,"already_scored":0,"attempted":150,"scored":0,"outcome":"stopped: JSONDecodeError","error":"JSONDecodeError"}
+{"v":1,"at":"2026-12-09T00:38:33+00:00","model":"openai/gpt-4o-mini","read":840,"worth_scoring":175,"already_scored":0,"attempted":150,"scored":0,"outcome":"stopped: JSONDecodeError","error":"JSONDecodeError"}
