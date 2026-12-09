@@ -341,7 +341,8 @@ def summarise(ledger, now_ts):
         return {"symbol": c["symbol"], "name": c.get("name"), "horizon": c["horizon"], "side": c["side"], "label": c.get("label"),
                 "score": c.get("score"), "date": c["date"], "price": c["price"], "target": c["target"], "stop": c["stop"],
                 "currency": c.get("currency"), "resolved_date": o["resolved_date"], "outcome": o["outcome"],
-                "return_pct": o["return_pct"], "days_held": o["days_held"]}
+                "return_pct": o["return_pct"], "days_held": o["days_held"], "exit_price": o.get("exit_price"),
+                "expiry_days": c.get("expiry_days")}
 
     open_calls = sorted((c for c in ledger.open_calls() if c["id"] in current), key=lambda c: c["ts"], reverse=True)
     return {

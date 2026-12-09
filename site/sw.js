@@ -1,4 +1,4 @@
-const CACHE = 'signals-v85';
+const CACHE = 'signals-v87';
 const SHELL = ['./', 'index.html', 'advisory.html', 'style.css', 'app.js', 'ipo.js', 'rules.js', 'updater.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

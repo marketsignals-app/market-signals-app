@@ -1999,7 +1999,8 @@
     const link = safeUrl(row.rhp.page);
     return h('tr', { class: 'filingrow' }, h('td', { colspan: columns }, h('details', { class: 'filing' },
       h('summary', null, h('b', null, 'From the SEBI filing'), s.draft ? h('span', { class: 'tag warn', title: 'A draft filing: the final document may change these figures' }, 'Draft') : null,
-        h('span', { class: 'muted small' }, ' ', s.headline)),
+        h('span', { class: 'muted small' }, ' ', s.headline),
+        link ? h('a', { class: 'small', style: 'margin-left:.6em', href: link, target: '_blank', rel: 'noopener noreferrer', title: 'Opens the filing on the SEBI website', onclick: (e) => e.stopPropagation() }, 'SEBI document ↗') : null),
       h('div', { style: 'overflow-x:auto' }, h('table', null,
         h('thead', null, h('tr', null, h('th', null, '₹ crore'), s.years.map((y) => h('th', { class: 'num' }, y)))),
         h('tbody', null, s.rows.map((r) => h('tr', null, h('td', null, r.label), r.cells.map((c) => h('td', { class: 'num' }, c))))))),
@@ -2527,19 +2528,33 @@
     return [h('div', { class: 'tview-table' }, table), h('div', { class: 'tview-list' }, list)];
   }
 
+  /* One short sentence saying which level the price reached first, so Success and Failure are never a bare label. */
+  function settleWhy(r) {
+    const up = r.side === 'buy';
+    const day = shortDay(r.resolved_date);
+    const after = isNum(r.days_held) ? ` (day ${r.days_held})` : '';
+    const level = r.outcome === 'target' ? r.target : r.stop;
+    const gap = isNum(r.exit_price) && isNum(level) && Math.abs(r.exit_price / level - 1) > 0.001 ? `, opened past it at ${money(r.exit_price, r.currency)}` : '';
+    if (r.outcome === 'expired') return `No level reached in ${r.expiry_days || (r.horizon === 'long' ? 120 : 20)} trading days; closed ${isNum(r.exit_price) ? money(r.exit_price, r.currency) : ''}`.trim();
+    const moved = r.outcome === 'target' ? (up ? 'rose' : 'fell') : (up ? 'fell' : 'rose');
+    return `${moved[0].toUpperCase()}${moved.slice(1)} to the ${r.outcome === 'target' ? 'reference' : 'risk'} level ${money(level, r.currency)} first, on ${day}${after}${gap}`;
+  }
+
   function settledSection(settled) {
     if (!settled.length) return h('p', { class: 'muted small' }, TRACK_UI.result === 'all' && TRACK_UI.view === 'all' && TRACK_UI.side === 'all' ? 'No reading has settled yet.' : 'No settled reading matches these filters.');
     const word = { target: ['Success', 'buy'], stop: ['Failure', 'sell'], expired: ['Expired', ''] };
     const ordered = settled.slice().sort((a, b) => (a.resolved_date < b.resolved_date ? 1 : -1));
     const chip = (r) => h('span', { class: `tag ${(word[r.outcome] || ['', ''])[1]}` }, (word[r.outcome] || [r.outcome])[0]);
-    const table = trackTable([['Stock'], ['Reading'], ['Given'], ['Settled'], ['Price then', true], ['Reference level', true, true], ['Risk level', true, true], ['Result'], ['Move', true], ['Days', true]],
+    const table = trackTable([['Stock'], ['Reading'], ['Given'], ['Settled'], ['Price then', true], ['Reference level', true, true], ['Risk level', true, true], ['Result'], ['Why it settled'], ['Move', true], ['Days', true]],
       ordered.map((r) => h('tr', null, nameCell(r), h('td', null, viewDir(r)), h('td', null, shortDay(r.date)), h('td', null, shortDay(r.resolved_date)), h('td', { class: 'num' }, money(r.price, r.currency)),
         h('td', { class: 'num hide-sm' }, money(r.target, r.currency)), h('td', { class: 'num hide-sm' }, money(r.stop, r.currency)), h('td', null, chip(r)),
+        h('td', { class: 'small', style: 'white-space:normal;min-width:200px' }, settleWhy(r)),
         h('td', { class: 'num ' + (r.return_pct >= 0 ? 'up' : 'down') }, signed(r.return_pct, 2)), h('td', { class: 'num' }, isNum(r.days_held) ? String(r.days_held) : '–'))), 'tbl-wide');
     const list = h('ul', { class: 'tlist' }, ordered.map((r) => h('li', { class: 'trow' },
       h('div', { class: 'trow-top' }, h('b', { class: 'tname' }, r.name || r.symbol), chip(r)),
       h('div', { class: 'muted small' }, `${r.symbol.replace(/\.NS$/, '')} · ${viewDir(r)} · ${shortDay(r.date)} to ${shortDay(r.resolved_date)}${isNum(r.days_held) ? ` · ${r.days_held} day${r.days_held === 1 ? '' : 's'}` : ''}`),
-      h('div', { class: 'small' }, h('span', { class: r.return_pct >= 0 ? 'up' : 'down' }, `${signed(r.return_pct, 2)} move`), ` from ${money(r.price, r.currency)}; reference level ${money(r.target, r.currency)}, risk level ${money(r.stop, r.currency)}`))));
+      h('div', { class: 'small' }, h('span', { class: r.return_pct >= 0 ? 'up' : 'down' }, `${signed(r.return_pct, 2)} move`), ` from ${money(r.price, r.currency)}; reference level ${money(r.target, r.currency)}, risk level ${money(r.stop, r.currency)}`),
+      h('div', { class: 'small muted' }, settleWhy(r)))));
     return [h('div', { class: 'tview-table' }, table), h('div', { class: 'tview-list' }, list)];
   }
 
