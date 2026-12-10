@@ -117,7 +117,7 @@ class CircuitWatchTests(unittest.TestCase):
         records = self.watch([self.row("A", 116.0, 16.0, 20), self.row("B", 119.0, 19.0, 20)], stocks={"A.NS": self.stock(), "B.NS": self.stock(patterns=[])})
         self.assertEqual([r["symbol"] for r in records], ["A.NS", "B.NS"], "more evidence first")
         items, _ = fi.action_alert_items(records, {}, TS)
-        self.assertEqual(items[0]["title"], "HEADING FOR UPPER CIRCUIT")
+        self.assertEqual(items[0]["title"], fi.UP + " HEADING FOR UPPER CIRCUIT")
         self.assertIn("breakout pattern", items[0]["text"])
 
     def test_a_warning_is_one_record_per_stock_and_day(self):
@@ -190,7 +190,7 @@ class CircuitLogTests(unittest.TestCase):
         text = " ".join(entries[0]["points"])
         self.assertIn("breakout pattern, news tone is positive", text)
         self.assertIn("Caution: loss-making", text)
-        self.assertIn("possible, not certain", text)
+        self.assertIn("A possibility, not a prediction", text)
         self.assertEqual(entries[0]["heading"], "AAA: hit the upper circuit today")
         self.assertEqual(fi.circuit_next_entries([], TODAY), [])
 
@@ -374,3 +374,19 @@ class CollectTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CorporateActionTrimTests(unittest.TestCase):
+    def rec(self, i, kind, symbol, title):
+        return {"id": f"r{i}", "type": kind, "symbol": symbol, "name": symbol, "label": kind, "title": title, "detail": "", "source": "NSE", "date": "2026-12-10"}
+
+    def test_paperwork_and_repeat_filings_are_not_posted(self):
+        records = [self.rec(1, "buyback", "A.NS", "A has informed the Exchange about Buyback"),
+                   self.rec(2, "buyback", "A.NS", "A has informed the Exchange about public Announcement - Buyback of Shares"),
+                   self.rec(3, "buyback", "B.NS", "B has informed the Exchange about post Buyback Public Announcement"),
+                   self.rec(4, "split", "C.NS", "C has informed the Exchange about New ISIN pursuant to stock split"),
+                   self.rec(5, "suspension", "D.NS", "trading in Non-Convertible Debentures of D shall be suspended"),
+                   self.rec(6, "split", "E.NS", "Face Value Split (Sub-Division) - From Rs 10 To Rs 2")]
+        items, seen = fi.action_alert_items(records, {}, 1765000000)
+        self.assertEqual([i["symbol"] for i in items], ["A.NS", "E.NS"])
+        self.assertEqual(len(seen), 6, "trimmed records are still remembered, so they are not reconsidered")

@@ -44,7 +44,10 @@
     set(key, value) { try { localStorage.setItem('ss.' + key, JSON.stringify(value)); } catch (e) { /* storage unavailable */ } },
   };
 
-  const money = (v, cur) => (isNum(v) ? (CURRENCY[cur] || '') + v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 3 : 2 }) : '–');
+  /* Dollar prices also show the rupee amount, worked out from the USD/INR rate in the market watch. */
+  const usdInr = () => { const w = (((S.data || {}).market || {}).watch || []).find((x) => x.symbol === 'USDINR=X'); return w && isNum(w.price) && w.price > 0 ? w.price : null; };
+  const rupeeOf = (usd) => { const r = usdInr(); return r && isNum(usd) ? ` (₹${Math.round(usd * r).toLocaleString('en-IN')})` : ''; };
+  const money = (v, cur) => (isNum(v) ? (CURRENCY[cur] || '') + v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 3 : 2 }) + (cur === 'USD' ? rupeeOf(v) : '') : '–');
   const signed = (v, digits = 2, suffix = '%') => (isNum(v) ? `${v > 0 ? '+' : ''}${v.toFixed(digits)}${suffix}` : '–');
   const percent = (v, digits = 1) => (isNum(v) ? `${(v * 100).toFixed(digits)}%` : '–');
   const number = (v, digits = 2) => (isNum(v) ? v.toFixed(digits) : '–');
@@ -1178,6 +1181,7 @@
     } catch (err) { S.ann.state = 'failed'; }
     if (S.tab === 'announcements') render();
   }
+  const ANN_ARROW = { upper_circuit: '▲ ', circuit_watch_up: '▲ ', lower_circuit: '▼ ', circuit_watch_down: '▼ ' };
   const ANN_TONE = { upper_circuit: 'buy', circuit_watch_up: 'buy', circuit_watch_down: 'warn', surge: 'buy', gap_up: 'buy', lower_circuit: 'warn', crash: 'warn', gap_down: 'warn', suspension: 'warn', delisting: 'warn', fo_ban: 'warn', asm: 'warn', gsm: 'warn' };
   const istParts = (ts) => {
     if (!isNum(ts)) return { day: 'Date unknown', time: '' };
@@ -1193,7 +1197,7 @@
     const parts = istParts(r.ts);
     const name = r.symbol ? h('a', { href: '#stock=' + r.symbol }, h('b', null, r.name || r.symbol)) : h('b', null, r.name || 'Market');
     return h('li', { class: 'newsstory' },
-      h('div', null, h('span', { class: `tag ${ANN_TONE[r.type] || ''}`, title: r.group }, r.label), ' ', name, r.symbol && mainSymbols.has(r.symbol) ? h('span', { class: 'muted small' }, ' · main list') : null),
+      h('div', null, h('span', { class: `tag ${ANN_TONE[r.type] || ''}`, title: r.group }, (ANN_ARROW[r.type] || '') + r.label), ' ', name, r.symbol && mainSymbols.has(r.symbol) ? h('span', { class: 'muted small' }, ' · main list') : null),
       h('div', { class: 'small' }, r.title || ''),
       r.detail ? h('div', { class: 'small muted' }, r.detail) : null,
       h('div', { class: 'small muted' }, `${r.source || ''} · ${parts.time}`, r.date ? ` · date ${r.date}` : '', url ? [' · ', h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the filing')] : ''));
@@ -1235,7 +1239,7 @@
       h('summary', null, h('b', null, 'How the circuit warnings have turned out '), h('span', { class: 'muted small' }, `since ${cl.since}`)),
       h('p', { class: 'small' }, circuitLine('Heading for a circuit (same day)', cl.watch)), h('p', { class: 'small' }, circuitLine('Watch list for the next session', cl.next)),
       h('p', { class: 'muted small', style: 'margin-bottom:0' }, (cl.watch.reliable && cl.next.reliable ? '' : 'Fewer than 30 are settled in at least one group, so these rates say little yet. ') +
-        'A warning counts as reached if the stock hit that circuit on the day (or on the next trading day for the watch list). The exchange does not publish the order queue, so no warning is a promise.')) : null;
+        'A warning counts as reached if the stock hit that circuit on the day (or on the next trading day for the watch list). The exchange does not publish the pending buy and sell orders that decide it, so no warning is a promise.')) : null;
     const root = h('div', null,
       h('h2', null, 'Announcements and market events ', h('span', { class: 'muted small' }, `updated ${readStamp(d.generated_at)}`)),
       h('p', { class: 'muted small' }, 'Mergers, demergers and schemes, bonus, splits, buybacks and rights, record dates, trading suspensions and delistings, upper and lower circuits, ASM and GSM lists, the F&O ban list, gaps at the open, surges and crashes. Kept for 7 days.'),
@@ -2400,7 +2404,8 @@
     const conditions = S.data.conditions || {};
     const markets = ['IN'].filter((k) => conditions[k]);
     const cards = m.watch.map((w) => h('div', { class: 'card' }, h('div', { class: 'muted small' }, w.name),
-      h('div', { style: 'font-size:20px;font-weight:700' }, number(w.price, w.price > 1000 ? 0 : 2)),
+      h('div', { style: 'font-size:20px;font-weight:700' }, (w.kind === 'commodity' ? '$' : '') + number(w.price, w.price > 1000 ? 0 : 2)),
+      w.kind === 'commodity' && rupeeOf(w.price) ? h('div', { class: 'muted small' }, rupeeOf(w.price).slice(2, -1) + ' at the USD/INR rate') : null,
       h('div', { class: moveClass(w.change_pct) }, `${signed(w.change_pct)} today`),
       h('div', { class: 'muted small' }, `${signed(w.month_pct, 1)} in a month`),
       miniChart(w.spark),

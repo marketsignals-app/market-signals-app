@@ -95,6 +95,7 @@ def commodities_table(watch, now):
     """The Commodities feed: crude oil, gold and the rupee from the app's market watch. Each figure's data date is listed under the table, with STALE when it is old."""
     today = now.astimezone(IST).date()
     rows, labels, dates = [], [], []
+    rate = next((w["price"] for w in watch or [] if w.get("symbol") == "USDINR=X" and isinstance(w.get("price"), (int, float)) and w["price"] > 0), None)
     for w in watch or []:
         if w.get("kind") not in ("commodity", "currency") or not isinstance(w.get("price"), (int, float)):
             continue
@@ -104,7 +105,8 @@ def commodities_table(watch, now):
             age = (today - date.fromisoformat(w.get("as_of"))).days
         except (TypeError, ValueError):
             pass
-        rows.append([w["name"], f"{prefix}{w['price']:,.2f}", _signed(w.get("change_pct"))])
+        rupees = f" (₹{w['price'] * rate:,.0f})" if prefix and rate else ""
+        rows.append([w["name"], f"{prefix}{w['price']:,.2f}{rupees}", _signed(w.get("change_pct"))])
         labels.append(w["name"])
         dates.append(f"{w['name']} {_pretty_date(w.get('as_of'))}{' STALE' if age is not None and age > STALE_DAYS else ''}")
     if not rows:
@@ -336,10 +338,14 @@ def volatility_breach_items(records, quotes, india_open, seen, now_ts, today_iso
 
 # ---------- corporate actions, circuits, surveillance, gaps (records from engine/actions.py) ----------
 CORP_TYPES = ("merger", "demerger", "scheme", "open_offer", "bonus", "split", "buyback", "rights", "record_date", "suspension", "delisting")
-LINE_FEEDS = {"upper_circuit": ("circuits", "UPPER CIRCUIT", "#UpperCircuit"), "lower_circuit": ("circuits", "LOWER CIRCUIT", "#LowerCircuit"),
-              "circuit_watch_up": ("circuits", "HEADING FOR UPPER CIRCUIT", "#CircuitWatch"), "circuit_watch_down": ("circuits", "HEADING FOR LOWER CIRCUIT", "#CircuitWatch"), "fo_ban": ("surveillance", "F&O BAN", "#FnOBan"),
+UP, DOWN = "\U0001F7E2\u25B2", "\U0001F534\u25BC"              # green up triangle for upper circuits, red down triangle for lower ones
+LINE_FEEDS = {"upper_circuit": ("circuits", f"{UP} UPPER CIRCUIT", "#UpperCircuit"), "lower_circuit": ("circuits", f"{DOWN} LOWER CIRCUIT", "#LowerCircuit"),
+              "circuit_watch_up": ("circuits", f"{UP} HEADING FOR UPPER CIRCUIT", "#CircuitWatch"), "circuit_watch_down": ("circuits", f"{DOWN} HEADING FOR LOWER CIRCUIT", "#CircuitWatch"), "fo_ban": ("surveillance", "F&O BAN", "#FnOBan"),
               "asm": ("surveillance", "ASM LIST", "#ASM"), "gsm": ("surveillance", "GSM LIST", "#GSM"), "gap_up": ("gaps", "GAP UP AT THE OPEN", "#GapUp"),
               "gap_down": ("gaps", "GAP DOWN AT THE OPEN", "#GapDown")}
+CIRCUIT_ORDER = {f"{UP} UPPER CIRCUIT": 1, f"{UP} HEADING FOR UPPER CIRCUIT": 2, f"{DOWN} LOWER CIRCUIT": 3, f"{DOWN} HEADING FOR LOWER CIRCUIT": 4}
+# Paperwork that follows an announcement already posted, or concerns debt rather than the shares: it is kept on the website but not posted to the channel.
+PROCEDURAL = re.compile(r"\bISIN\b|listing and trading|completion of|closure of|post[- ]buyback|newspaper|outcome of board|certified (true )?cop|effective date|debenture|\bNCDs?\b", re.I)
 LIMITS = {"corp_actions": 10, "circuits": 15, "surveillance": 10, "gaps": 10}
 
 
@@ -347,7 +353,7 @@ def action_alert_items(records, seen, now_ts, baseline=False):
     """(items, seen): Telegram items for records not alerted before. `seen` is {record id: ts} (kept 5 days). With baseline=True (the first run) the records are only remembered,
     so the first run does not send everything the exchange published in the last days. Additions to surveillance lists are alerted; removals stay on the website."""
     seen = {k: v for k, v in (seen or {}).items() if now_ts - v <= 5 * 86400}
-    items, per_feed = [], {}
+    items, per_feed, posted = [], {}, set()          # posted: one post per company and kind in a run, so repeat filings do not repeat
     for r in records or []:
         if r["id"] in seen:
             continue
@@ -356,6 +362,9 @@ def action_alert_items(records, seen, now_ts, baseline=False):
             continue
         kind = r["type"]
         if kind in CORP_TYPES:
+            if PROCEDURAL.search(r["title"]) or (kind, r["symbol"]) in posted:
+                continue
+            posted.add((kind, r["symbol"]))
             feed, title = "corp_actions", None
         elif kind in LINE_FEEDS:
             if kind in ("asm", "gsm") and r["title"].startswith("Removed"):
@@ -385,6 +394,7 @@ def action_alert_items(records, seen, now_ts, baseline=False):
         else:
             text = f"{r['name']} · {r['title']}"
         items.append({"kind": "line", "feed": feed, "title": title, "text": text, "tags": tags(symbol_tag(r["symbol"]), hashtag), "symbol": r["symbol"], "stats": stats})
+    items.sort(key=lambda i: CIRCUIT_ORDER.get(i["title"], 0))       # upper circuits first, then lower, each kept together so a feed shows two clear sections
     return items, seen
 
 
@@ -404,15 +414,16 @@ def circuit_next_entries(records, today_iso, limit=10):
     """After the close: the stocks that hit a circuit today or came close to one, with the evidence behind each, as candidates for a circuit in the next session."""
     from . import actions
     out = []
-    for c in actions.next_session_candidates(records, today_iso, limit=limit):
+    ranked = actions.next_session_candidates(records, today_iso, limit=limit)
+    for c in sorted(ranked, key=lambda c: c["direction"] != "upper"):          # upper first, then lower; each keeps its score order
         word = "upper" if c["direction"] == "upper" else "lower"
         what = f"hit the {word} circuit today" if c["hit"] else f"got {c['progress'] * 100:.0f}% of the way to the {word} circuit today"
         figures = f"{c['name']} · ₹{c['price']:,.2f} · {c['move_pct']:+.1f}% · turnover ₹{c['turnover'] / 1e7:,.1f} cr" if c.get("price") else c["name"]
         points = [figures, "Evidence: " + (", ".join(c["reasons"]) if c["reasons"] else "price and volume only")]
         if c["cautions"]:
             points.append("Caution: " + ", ".join(c["cautions"]))
-        points.append("A circuit next session is possible, not certain: the order queue is not public.")
-        out.append({"kind": "entry", "title": "CIRCUIT WATCH FOR THE NEXT SESSION", "heading": f"{c['name']}: {what}", "points": points, "tags": tags(symbol_tag(c["symbol"]), "#CircuitWatch"),
+        points.append("A possibility, not a prediction: the exchange does not publish the pending buy and sell orders that decide it.")
+        out.append({"kind": "entry", "title": f"{UP if word == 'upper' else DOWN} {word.upper()} CIRCUIT WATCH FOR THE NEXT SESSION", "heading": f"{c['name']}: {what}", "points": points, "tags": tags(symbol_tag(c["symbol"]), "#CircuitWatch"),
                     "symbol": c["symbol"], "stats": {"direction": c["direction"], "hit": c["hit"], "score": c["score"], "points": c["points"], "turnover": c["turnover"]}})
     return out
 

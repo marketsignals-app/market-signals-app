@@ -341,7 +341,7 @@ def mover_alerts(events, names, seen, now_ts, limit=8, small_limit=3):
             symbol = event["symbol"]
             name = names.get(symbol) or symbol
             name = re.sub(r"\s+(Limited|Ltd\.?|Inc\.?|Incorporated|Corporation|Corp\.?)$", "", name).strip() or name
-            currency = "INR" if symbol.endswith(".NS") else "USD"
+            currency = "INR" if symbol.endswith((".NS", ".BO")) else "USD"
             label = "Small-stock mover" if event.get("small") and kind == "mover" else KIND_LABEL[kind]
             buckets[kind].append((f"{label}, {name} ({symbol}): {', '.join(shown)}; price {money_text(event['price'], currency)}",
                                   {"symbol": symbol, "kind": kind, "name": name, "tags": shown, "price": event["price"], "currency": currency,
