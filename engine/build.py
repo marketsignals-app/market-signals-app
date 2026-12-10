@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import digest, event_news, events, market as market_view, ratios, verify
 from . import ipo_rhp_data
-from . import actions, actions_run, alert_memory, digest_feeds, feed_items, feed_run, feeds, ledger_git, manifest, ai_sentiment, catalog, data_learning, evidence, learning, news_ai, news_intel, news_sources, nse_live, sentiment, provenance, statements, universe_sync, alerts, backtest, costs, deals_live, sessions, wide, discover, membership as index_membership, official, dividends, exchange, fetch, fundamentals, ipo_gmp, ledger, news, patterns, risk, signals, tracking
+from . import actions, actions_run, alert_memory, bands, digest_feeds, feed_items, feed_run, feeds, ledger_git, manifest, ai_sentiment, catalog, data_learning, evidence, learning, news_ai, news_intel, news_sources, nse_live, sentiment, provenance, statements, universe_sync, alerts, backtest, costs, deals_live, sessions, wide, discover, membership as index_membership, official, dividends, exchange, fetch, fundamentals, ipo_gmp, ledger, news, patterns, risk, signals, tracking
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKERS = 6
@@ -905,8 +905,11 @@ def run(args):
 
     # corporate actions, circuits, surveillance, gaps, surges and crashes: records for the Announcements tab, and Telegram items for the ones not alerted before
     news_items = [item for rows in news_pool.values() for item in rows]
-    action_records, action_memory = actions_run.collect(now, now_ts, nse, news_items, quotes, market_of, "IN" in open_now, mover_events, names, state, alert_cfg.get("actions"), stocks=by_record)
     previous_archive = (load_previous(args.prev, "announcements.json") or {}).get("items") or []
+    band_state = bands.update(state.get("band_state"), now, nse)
+    circuit_context = actions.circuit_context(state.get("surv_state"), band_state, previous_archive, now.astimezone(sessions.IST).date().isoformat(),
+                                              index_pct=next((w.get("change_pct") for w in (overview or {}).get("watch") or [] if w.get("symbol") == "^NSEI"), None))
+    action_records, action_memory = actions_run.collect(now, now_ts, nse, news_items, quotes, market_of, "IN" in open_now, mover_events, names, state, alert_cfg.get("actions"), stocks=by_record, context=circuit_context)
     action_archive = actions.merge_archive(previous_archive, action_records, now_ts)
     action_items, action_seen = feed_items.action_alert_items(action_records, state.get("action_seen"), now_ts, baseline="action_seen" not in state)
     ist_now = now.astimezone(sessions.IST)
@@ -972,7 +975,7 @@ def run(args):
             "exchange_data": {"delivery_dates": sorted(delivery)[-3:], "note": "NSE delivery data and bulk/block deals. The exchange order book (bid/ask depth) is not published for free."}}
     new_state = {"seen_alerts": seen, "delivery": delivery, "new_listings": registry,
                  "fundamentals": fund_cache, "ipo_gmp": ipo_cache, "alert_log": alert_log,
-                 "alert_sides": sides, **feed_state, "filing_seen": filing_seen, "regime_seen": regime_label, "health_seen": health_seen, "vol_seen": vol_seen, "action_seen": action_seen, "circuit_log": circuit_log, "surv_state": action_memory["surv_state"], "ban_state": action_memory["ban_state"], "universe_sync": sync_state, "analysis_index": analysis_index, "wide_universe": wide_cache, "wide_cursor": wide_cursor, "mover_seen": mover_seen, "index_seen": index_seen,
+                 "alert_sides": sides, **feed_state, "filing_seen": filing_seen, "regime_seen": regime_label, "health_seen": health_seen, "vol_seen": vol_seen, "action_seen": action_seen, "circuit_log": circuit_log, "band_state": band_state, "surv_state": action_memory["surv_state"], "ban_state": action_memory["ban_state"], "universe_sync": sync_state, "analysis_index": analysis_index, "wide_universe": wide_cache, "wide_cursor": wide_cursor, "mover_seen": mover_seen, "index_seen": index_seen,
                  "briefs_sent": {k: v for k, v in briefs_sent.items() if v == today_ist}, "nse_sources": nse, "news_alert_history": {s: v for s, v in news_history.items() if v}, "deal_seen": deal_seen,
                  "live_deals": {k: v for k, v in live_deals.items() if k != "deals"}, "eod_close": closes, "nse_live": {k: v for k, v in live_feed.items() if k != "prices"}, "statements": statements_cache, "news_providers": provider_status, "news_archive": news_archive, "data_health": health, "event_news": event_cache, "official": official_events, "ledger_pending": pending, "reply_queue": queue, "notified_outcomes": notified}
 

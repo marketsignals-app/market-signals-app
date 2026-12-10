@@ -172,14 +172,16 @@ def _band_rows(upper, lower, min_band, min_turnover):
                 yield direction, row, symbol, ltp, change, previous, band, turnover
 
 
-def circuit_records(upper, lower, now_ts, today_iso, min_band=5.0, min_turnover=1e7, tick=0.05, stocks=None):
+def circuit_records(upper, lower, now_ts, today_iso, min_band=5.0, min_turnover=1e7, tick=0.05, stocks=None, context=None):
     """Records for stocks at their upper or lower circuit, from the NSE price-band hitter lists.
 
     The lists hold stocks near their band, not only at it, so the limit is worked out from the previous close (price minus change) and the band, and a stock counts when its
     price is within a rounding tolerance of it. Bands under `min_band` percent and stocks trading less than `min_turnover` rupees today are left out (2% bands are mostly
     illiquid or surveillance stocks). A stock is one record per day and direction."""
     out = []
-    for direction, row, symbol, ltp, change, previous, band, turnover in _band_rows(upper, lower, min_band, min_turnover):
+    rows = list(_band_rows(upper, lower, min_band, min_turnover))
+    market = _market_state(rows, stocks, tick)
+    for direction, row, symbol, ltp, change, previous, band, turnover in rows:
         limit = previous * (1 + band / 100) if direction == "upper" else previous * (1 - band / 100)
         if abs(ltp - limit) <= max(tick * 2, 0.0002 * ltp) and (direction == "upper") == (change > 0):
             kind = f"{direction}_circuit"
@@ -187,8 +189,9 @@ def circuit_records(upper, lower, now_ts, today_iso, min_band=5.0, min_turnover=
                           today_iso, now_ts, "NSE price-band feed", "")
             rec["id"] = make_id(kind, symbol, today_iso)
             rec.update({"price": ltp, "move_pct": round(change / previous * 100, 2), "band": band, "turnover": turnover, "series": row.get("series")})
-            if (stocks or {}).get(symbol + ".NS"):
-                rec["points"], rec["reasons"], rec["cautions"] = _circuit_evidence(stocks[symbol + ".NS"], 1 if direction == "upper" else -1)
+            points, reasons, cautions, tags = _evidence((stocks or {}).get(symbol + ".NS"), symbol, 1 if direction == "upper" else -1, context, market)
+            if (stocks or {}).get(symbol + ".NS") or reasons or cautions:
+                rec["points"], rec["reasons"], rec["cautions"], rec["tags"] = points, reasons, cautions, tags
             out.append(rec)
     out.sort(key=lambda r: -r["turnover"])
     return out
@@ -197,63 +200,197 @@ def circuit_records(upper, lower, now_ts, today_iso, min_band=5.0, min_turnover=
 def _circuit_evidence(stock, sign):
     """(points, reasons, cautions) for a move towards the circuit from what the app already knows of the stock. sign is 1 for upper, -1 for lower. Each point is one
     independent line of evidence in the direction of the move; it is a count to rank by, not a probability."""
+    points, reasons, cautions, tags = 0, [], [], []
     if not stock:
-        return 0, [], []
-    points, reasons, cautions = 0, [], []
+        return points, reasons, cautions, tags
     short = (stock.get("short") or {}).get("score")
     if isinstance(short, (int, float)) and sign * short >= 30:
         points += 1
         reasons.append(f"short-term signal {stock['short'].get('label') or short}")
+        tags.append("signal")
     news = stock.get("news") or {}
     if news.get("items") and isinstance(news.get("score"), (int, float)) and sign * news["score"] > 0:
         points += 1
         reasons.append("news tone is " + ("positive" if sign > 0 else "negative"))
+        tags.append("news")
     wanted = "bullish" if sign > 0 else "bearish"
     names = [p.get("name") for p in stock.get("patterns") or [] if isinstance(p, dict) and p.get("bias") == wanted and p.get("name")]
     if names:
         points += 1
         reasons.append(f"{names[0].lower()} pattern")
+        tags.append("pattern")
     if (stock.get("pressure") or {}).get("label") == ("Buying pressure" if sign > 0 else "Selling pressure"):
         points += 1
         reasons.append(("buying" if sign > 0 else "selling") + " pressure in volume")
+        tags.append("pressure")
     ratio = (stock.get("delivery") or {}).get("ratio")
     if isinstance(ratio, (int, float)) and ratio >= 1.3 and sign > 0:
         points += 1
         reasons.append("delivery above its usual level")
+        tags.append("delivery")
     ind, price = stock.get("indicators") or {}, stock.get("price")
     if price and ind.get("sma50") and ind.get("sma200") and all(sign * (price - ind[k]) > 0 for k in ("sma50", "sma200")):
         points += 1
         reasons.append(("above" if sign > 0 else "below") + " its 50 and 200-day averages")
+        tags.append("trend")
     funds = stock.get("fundamentals") or {}
     margin = funds.get("profit_margin")
     if isinstance(margin, (int, float)):
         if sign > 0 and margin < 0:
             cautions.append("loss-making on the last reported year")
+            tags.append("loss_making")
         elif sign < 0 and margin < 0:
             points += 1
             reasons.append("loss-making company")
+            tags.append("loss_making")
         elif sign > 0 and margin > 0 and (funds.get("revenue_growth") or 0) > 0:
             points += 1
             reasons.append("profitable and growing")
-    return points, reasons, cautions
+            tags.append("fundamentals")
+    cap = funds.get("market_cap")
+    if isinstance(cap, (int, float)) and 0 < cap < SMALL_CAP:
+        cautions.append(f"small company (market value under ₹{SMALL_CAP / 1e7:,.0f} crore): a few orders can move it, and a run can reverse as fast")
+        tags.append("small_cap")
+    return points, reasons, cautions, tags
+
+
+SMALL_CAP = 5e9              # rupees (₹500 crore)
+RUN_TRAP = 3                 # straight circuit days after which a run is treated as a warning sign, not support
+
+
+def circuit_context(surv_state, band_state, archive, today_iso, index_pct=None):
+    """What the NSE and our own history say about a stock apart from its chart, for the circuit warnings:
+    {"surveillance": {symbol: "ASM Long-term ..."}, "bands": {symbol: {"from", "to", "date"}}, "streaks": {(symbol, direction): straight circuit days before today}}.
+
+    Surveillance (ASM and GSM) comes with tighter bands and trading limits. A band the NSE moved is a revision of how much room the price has. A stock that has hit the
+    same circuit day after day is either in a real run or in the pattern SEBI describes in its price-manipulation orders, so a long run is a caution."""
+    surveillance = {}
+    for key in surv_state if isinstance(surv_state, list) else []:
+        kind, _, rest = str(key).partition("|")
+        symbol, _, stage = rest.partition("|")
+        if kind in ("asm", "gsm") and symbol:
+            surveillance[symbol] = f"{kind.upper()} {stage}".strip()
+    days = sorted({r["date"] for r in archive or [] if r.get("type") in ("upper_circuit", "lower_circuit") and r.get("date") and r["date"] < today_iso})
+    hit_days = {}
+    for r in archive or []:
+        direction = CIRCUIT_TYPES.get(r.get("type"))
+        if direction in ("upper", "lower") and r.get("type") in ("upper_circuit", "lower_circuit") and r.get("date") in days:
+            hit_days.setdefault((r["symbol"].removesuffix(".NS"), direction), set()).add(r["date"])
+    streaks = {}
+    for key, seen in hit_days.items():
+        run = 0
+        for day in reversed(days):
+            if day in seen:
+                run += 1
+            else:
+                break
+        if run:
+            streaks[key] = run
+    return {"surveillance": surveillance, "bands": (band_state or {}).get("changes") or {}, "streaks": streaks, "index_pct": index_pct}
+
+
+def _context_evidence(symbol, sign, context):
+    """(points, reasons, cautions, tags) from circuit_context for one stock and direction. Surveillance and a long run cost a point; a wider band or a one or two day run adds one."""
+    points, reasons, cautions, tags = 0, [], [], []
+    if not context:
+        return points, reasons, cautions, tags
+    stage = (context.get("surveillance") or {}).get(symbol)
+    if stage:
+        points -= 1
+        cautions.append(f"on the NSE surveillance list ({stage}): tighter limits, and the move may be the very thing it is watching")
+        tags.append("surveillance")
+    change = (context.get("bands") or {}).get(symbol)
+    if change:
+        old, new = change.get("from"), change.get("to")
+        if isinstance(old, (int, float)) and isinstance(new, (int, float)) and old != new:
+            wider = new == 0 or (old != 0 and new > old)
+            label = lambda v: "no band" if v == 0 else f"{v:g}%"
+            if wider == (sign > 0):
+                points += 1
+                reasons.append(f"NSE moved its band from {label(old)} to {label(new)} on {change.get('date')}")
+            else:
+                points -= 1
+                cautions.append(f"NSE moved its band from {label(old)} to {label(new)} on {change.get('date')}")
+            tags.append("band_wider" if wider else "band_narrower")
+    run = (context.get("streaks") or {}).get((symbol, "upper" if sign > 0 else "lower"), 0)
+    if run >= RUN_TRAP:
+        cautions.append(f"{run} straight days at this circuit already: long runs are also how price manipulation looks, and the last buyers can be left holding")
+        tags.append("long_run")
+    elif run:
+        points += 1
+        reasons.append(f"also at this circuit on {'each of the last ' + str(run) + ' days' if run > 1 else 'the last trading day'}")
+        tags.append("short_run")
+    return points, reasons, cautions, tags
+
+
+def _market_state(rows, stocks, tick=0.05):
+    """What the whole market is doing at the circuits right now, from the NSE band rows: {"hits": {"upper": n, "lower": n}, "sector": {(sector, direction): n}}.
+    A circuit wave (many stocks locked the same way, or several in one sector) is one of the patterns behind a stock joining it."""
+    hits, sector = {"upper": 0, "lower": 0}, {}
+    for direction, row, symbol, ltp, change, previous, band, turnover in rows:
+        limit = previous * (1 + band / 100) if direction == "upper" else previous * (1 - band / 100)
+        if abs(ltp - limit) <= max(tick * 2, 0.0002 * ltp) and (direction == "upper") == (change > 0):
+            hits[direction] += 1
+            name = ((stocks or {}).get(symbol + ".NS") or {}).get("sector")
+            if name:
+                sector[(name, direction)] = sector.get((name, direction), 0) + 1
+    return {"hits": hits, "sector": sector}
+
+
+WAVE_HITS = 10               # stocks at one circuit, and at least twice as many as at the other, before it counts as a market-wide wave
+INDEX_MOVE = 0.5             # percent the index must have moved the same way to count as market support
+
+
+def _market_evidence(stock, symbol, sign, context, market):
+    """(points, reasons, cautions, tags) from the market's movement: the index, the number of stocks locked each way, and peers in the same sector."""
+    points, reasons, cautions, tags = 0, [], [], []
+    index = (context or {}).get("index_pct")
+    if isinstance(index, (int, float)) and abs(index) >= INDEX_MOVE:
+        if sign * index > 0:
+            points += 1
+            reasons.append(f"the market is {'rising' if sign > 0 else 'falling'} (Nifty {index:+.1f}%)")
+            tags.append("market_with")
+        else:
+            cautions.append(f"the market is moving the other way (Nifty {index:+.1f}%)")
+            tags.append("market_against")
+    if market:
+        mine, other = market["hits"]["upper" if sign > 0 else "lower"], market["hits"]["lower" if sign > 0 else "upper"]
+        if mine >= WAVE_HITS and mine >= 2 * max(other, 1):
+            points += 1
+            reasons.append(f"a wave: {mine} stocks at the {'upper' if sign > 0 else 'lower'} circuit against {other} at the other")
+            tags.append("wave")
+        peers = market["sector"].get(((stock or {}).get("sector"), "upper" if sign > 0 else "lower"), 0) if (stock or {}).get("sector") else 0
+        if peers >= 2:
+            points += 1
+            reasons.append(f"{peers} other {stock['sector']} stocks are at the same circuit")
+            tags.append("sector_wave")
+    return points, reasons, cautions, tags
+
+
+def _evidence(stock, symbol, sign, context, market=None):
+    """_circuit_evidence, circuit_context and the market's movement put together: (points, reasons, cautions, tags)."""
+    parts = (_circuit_evidence(stock, sign), _context_evidence(symbol, sign, context), _market_evidence(stock, symbol, sign, context, market))
+    return sum(p[0] for p in parts), [x for p in parts for x in p[1]], [x for p in parts for x in p[2]], [x for p in parts for x in p[3]]
 
 
 def circuit_watch_records(upper, lower, now_ts, today_iso, stocks=None, min_band=5.0, min_turnover=1e7, min_progress=0.7, min_points=1, thin_progress=0.85,
-                          thin_turnover=1e8, tick=0.05):
+                          thin_turnover=1e8, tick=0.05, context=None):
     """Records for stocks heading for their circuit: not there yet, but at least `min_progress` of the way from the previous close to the band limit on real turnover.
 
     A stock the app follows also needs `min_points` lines of supporting evidence in the direction of the move (see _circuit_evidence). A stock it does not follow has no
     evidence to weigh, so it must be `thin_progress` of the way there on `thin_turnover` rupees of trading; its alert says only what price and volume show.
     The NSE feed shows price and turnover, not the queue of orders, so this is a warning that the circuit is likely, not a promise. One record per stock, direction and day."""
     out = []
-    for direction, row, symbol, ltp, change, previous, band, turnover in _band_rows(upper, lower, min_band, min_turnover):
+    rows = list(_band_rows(upper, lower, min_band, min_turnover))
+    market = _market_state(rows, stocks, tick)
+    for direction, row, symbol, ltp, change, previous, band, turnover in rows:
         sign = 1 if direction == "upper" else -1
         limit = previous * (1 + band / 100) if sign > 0 else previous * (1 - band / 100)
         progress = change / (previous * band / 100) * sign if sign * change > 0 else 0.0
         if abs(ltp - limit) <= max(tick * 2, 0.0002 * ltp) or progress < min_progress:
             continue
         stock = (stocks or {}).get(symbol + ".NS")
-        points, reasons, cautions = _circuit_evidence(stock, sign)
+        points, reasons, cautions, tags = _evidence(stock, symbol, sign, context, market)
         if stock and points < min_points or not stock and (progress < thin_progress or turnover < thin_turnover):
             continue
         kind = f"circuit_watch_{'up' if sign > 0 else 'down'}"
@@ -265,7 +402,7 @@ def circuit_watch_records(upper, lower, now_ts, today_iso, stocks=None, min_band
         rec = _record(kind, symbol + ".NS", symbol, f"Heading for the {direction} circuit ({progress * 100:.0f}% of the {band:g}% band)", detail, today_iso, now_ts, "NSE price-band feed", "")
         rec["id"] = make_id(kind, symbol, today_iso)
         rec.update({"price": ltp, "move_pct": round(change / previous * 100, 2), "band": band, "progress": round(progress, 2), "turnover": turnover, "points": points,
-                    "reasons": reasons, "cautions": cautions, "limit": round(limit, 2)})
+                    "reasons": reasons, "cautions": cautions, "tags": tags, "limit": round(limit, 2)})
         out.append(rec)
     out.sort(key=lambda r: (-r["points"], -r["progress"], -r["turnover"]))
     return out
@@ -288,11 +425,11 @@ def next_session_candidates(records, today_iso, limit=10, min_score=3):
         if not direction or r.get("date") != today_iso:
             continue
         c = found.setdefault((r["symbol"], direction), {"symbol": r["symbol"], "name": r["name"], "direction": direction, "hit": False, "progress": 0.0, "points": 0, "reasons": [],
-                                                       "cautions": [], "price": None, "move_pct": None, "turnover": 0, "band": r.get("band")})
+                                                       "cautions": [], "tags": [], "price": None, "move_pct": None, "turnover": 0, "band": r.get("band")})
         c["hit"] = c["hit"] or r["type"].endswith("_circuit")
         c["progress"] = max(c["progress"], r.get("progress") or (1.0 if c["hit"] else 0.0))
         if (r.get("points") or 0) >= c["points"]:
-            c["points"], c["reasons"], c["cautions"] = r.get("points") or 0, r.get("reasons") or [], r.get("cautions") or []
+            c["points"], c["reasons"], c["cautions"], c["tags"] = r.get("points") or 0, r.get("reasons") or [], r.get("cautions") or [], r.get("tags") or []
         if r.get("turnover", 0) >= c["turnover"]:
             c.update({"price": r.get("price"), "move_pct": r.get("move_pct"), "turnover": r.get("turnover", 0)})
     out = []
@@ -315,12 +452,12 @@ def track_circuit_log(log, records, candidates, today_iso, market_open, session_
     for r in records or []:
         if r.get("type") in ("circuit_watch_up", "circuit_watch_down") and r["id"] not in log["alerts"]:
             log["alerts"][r["id"]] = {"kind": "watch", "symbol": r["symbol"], "direction": CIRCUIT_TYPES[r["type"]], "day": r["date"], "progress": r.get("progress"),
-                                      "points": r.get("points", 0), "ts": r["ts"], "result": "open"}
+                                      "points": r.get("points", 0), "tags": list(r.get("tags") or []), "ts": r["ts"], "result": "open"}
     for c in candidates or []:
         key = make_id("next", c["symbol"], c["direction"], today_iso)
         if key not in log["alerts"]:
             log["alerts"][key] = {"kind": "next", "symbol": c["symbol"], "direction": c["direction"], "day": today_iso, "progress": round(c["progress"], 2), "points": c["points"],
-                                  "score": c["score"], "ts": now_ts, "result": "open"}
+                                  "score": c["score"], "tags": list(c.get("tags") or []), "ts": now_ts, "result": "open"}
     hits = {(r["symbol"], CIRCUIT_TYPES[r["type"]], r["date"]) for r in records or [] if r.get("type") in ("upper_circuit", "lower_circuit")}
 
     def over(day):
@@ -352,6 +489,14 @@ def circuit_log_summary(log):
         hits = sum(1 for e in settled if e["result"] == "hit")
         out[kind] = {"settled": len(settled), "hits": hits, "open": len(mine) - len(settled), "range": wilson(hits, len(settled)), "reliable": len(settled) >= RELIABLE_AFTER}
     out["since"] = min((e["day"] for e in entries), default=None)
+    by_tag = {}
+    for e in entries:
+        if e["result"] in ("hit", "miss"):
+            for tag in e.get("tags") or []:
+                row = by_tag.setdefault(tag, {"settled": 0, "hits": 0})
+                row["settled"] += 1
+                row["hits"] += e["result"] == "hit"
+    out["by_tag"] = by_tag            # which lines of evidence were present when a warning settled, to see in time which ones separate hits from misses
     return out
 
 

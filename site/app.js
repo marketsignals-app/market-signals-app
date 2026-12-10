@@ -1235,9 +1235,13 @@
       h('td', { class: 'small muted hide-sm' }, x.error || (x.fetched_at ? `read ${readStamp(x.fetched_at)}` : ''))));
     const cl = d.circuit_log;
     const circuitLine = (label, x) => `${label}: ${x.settled ? `${x.hits} of ${x.settled} reached the circuit${x.range ? ` (95% range ${x.range[0]}% to ${x.range[1]}%)` : ''}` : 'none settled yet'}${x.open ? `, ${x.open} still open` : ''}.`;
+    const TAG_NAMES = { signal: 'short-term signal', news: 'news', pattern: 'pattern', pressure: 'volume pressure', delivery: 'delivery', trend: 'trend', fundamentals: 'fundamentals', loss_making: 'loss-making',
+      small_cap: 'small company', surveillance: 'on a surveillance list', band_wider: 'band widened', band_narrower: 'band narrowed', short_run: 'second day running', long_run: '3+ days running', market_with: 'market moving the same way', market_against: 'market moving the other way', wave: 'circuit wave', sector_wave: 'sector peers at the circuit' };
+    const tagRows = Object.entries((cl && cl.by_tag) || {}).filter(([, t]) => t.settled >= 10).sort((x, y) => y[1].settled - x[1].settled);     // only tags with enough settled warnings to mean anything
     const circuitNote = cl && cl.watch && (cl.watch.settled + cl.watch.open + cl.next.settled + cl.next.open) ? h('details', { class: 'card' },
       h('summary', null, h('b', null, 'How the circuit warnings have turned out '), h('span', { class: 'muted small' }, `since ${cl.since}`)),
       h('p', { class: 'small' }, circuitLine('Heading for a circuit (same day)', cl.watch)), h('p', { class: 'small' }, circuitLine('Watch list for the next session', cl.next)),
+      tagRows.length ? h('p', { class: 'small' }, h('b', null, 'By evidence present: '), tagRows.map(([tag, t]) => `${TAG_NAMES[tag] || tag} ${t.hits} of ${t.settled}`).join('; '), '.') : null,
       h('p', { class: 'muted small', style: 'margin-bottom:0' }, (cl.watch.reliable && cl.next.reliable ? '' : 'Fewer than 30 are settled in at least one group, so these rates say little yet. ') +
         'A warning counts as reached if the stock hit that circuit on the day (or on the next trading day for the watch list). The exchange does not publish the pending buy and sell orders that decide it, so no warning is a promise.')) : null;
     const root = h('div', null,

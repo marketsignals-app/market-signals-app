@@ -2,7 +2,7 @@ import json
 import unittest
 from datetime import date, datetime, timedelta, timezone
 
-from engine import actions as a, actions_run, digest_feeds, feed_items as fi, feeds
+from engine import actions as a, actions_run, bands, digest_feeds, feed_items as fi, feeds, fetch
 
 IST = timezone(timedelta(hours=5, minutes=30))
 NOW = datetime(2026, 11, 23, 10, 20, tzinfo=IST)
@@ -368,8 +368,8 @@ class CollectTests(unittest.TestCase):
         nse = {}
         actions_run.collect(NOW, TS, nse, [], {}, {}, True, [], {}, {}, getter=self.getter([]))
         status = actions_run.source_status(nse)
-        self.assertEqual(len(status), 6)
-        self.assertTrue(all(s["ok"] for s in status))
+        self.assertEqual(len(status), 7)
+        self.assertTrue(all(s["ok"] for s in status if s["name"] != "NSE price band list"), "the band list is read by engine/bands.py, not by collect")
 
 
 if __name__ == "__main__":
@@ -390,3 +390,118 @@ class CorporateActionTrimTests(unittest.TestCase):
         items, seen = fi.action_alert_items(records, {}, 1765000000)
         self.assertEqual([i["symbol"] for i in items], ["A.NS", "E.NS"])
         self.assertEqual(len(seen), 6, "trimmed records are still remembered, so they are not reconsidered")
+
+
+class CircuitContextTests(unittest.TestCase):
+    ROW = {"symbol": "ZZ", "series": "EQ", "ltp": "117", "change": "17", "priceBand": "20", "turnovercsv": 3e8}
+
+    def watch(self, context, stocks=None, **kw):
+        return a.circuit_watch_records({"AllSec": {"data": [self.ROW]}}, None, TS, TODAY, stocks, context=context, **kw)
+
+    def followed(self):
+        return {"ZZ.NS": {"price": 117, "short": {"score": 40, "label": "Buy"}, "news": {"items": [1], "score": 0.5}}}
+
+    def test_surveillance_costs_a_point_and_adds_a_caution(self):
+        ctx = a.circuit_context(["asm|ZZ|Long-term 1"], None, [], TODAY)
+        plain = self.watch(None, self.followed())[0]
+        flagged = self.watch(ctx, self.followed())[0]
+        self.assertEqual(flagged["points"], plain["points"] - 1)
+        self.assertIn("surveillance", flagged["tags"])
+        self.assertTrue(any("surveillance list" in c for c in flagged["cautions"]))
+
+    def test_a_followed_stock_with_only_one_point_drops_out_when_it_is_on_a_surveillance_list(self):
+        stock = {"ZZ.NS": {"price": 117, "short": {"score": 40, "label": "Buy"}}}
+        self.assertEqual(len(self.watch(None, stock)), 1)
+        self.assertEqual(self.watch(a.circuit_context(["gsm|ZZ|Stage 1"], None, [], TODAY), stock), [])
+
+    def test_a_wider_band_helps_an_upper_warning_and_a_narrower_one_counts_against_it(self):
+        wider = {"changes": {"ZZ": {"from": 10.0, "to": 20.0, "date": "2026-11-20"}}}
+        narrower = {"changes": {"ZZ": {"from": 20.0, "to": 10.0, "date": "2026-11-20"}}}
+        base = self.watch(None, self.followed())[0]["points"]
+        up = self.watch(a.circuit_context([], wider, [], TODAY), self.followed())[0]
+        down = self.watch(a.circuit_context([], narrower, [], TODAY), self.followed())[0]
+        self.assertEqual((up["points"], down["points"]), (base + 1, base - 1))
+        self.assertIn("band_wider", up["tags"])
+        self.assertIn("band_narrower", down["tags"])
+
+    def test_a_short_run_adds_a_point_and_a_long_run_is_a_caution(self):
+        def hits(days):
+            return [{"type": "upper_circuit", "symbol": "ZZ.NS", "date": d} for d in days]
+        base = self.watch(None, self.followed())[0]["points"]
+        two = self.watch(a.circuit_context([], None, hits(["2026-11-20", "2026-11-23"]), TODAY), self.followed())[0]
+        self.assertEqual(two["points"], base + 1)
+        self.assertIn("short_run", two["tags"])
+        days = ["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23"]
+        long = self.watch(a.circuit_context([], None, hits(days), TODAY), self.followed())[0]
+        self.assertEqual(long["points"], base)
+        self.assertTrue(any("straight days" in c for c in long["cautions"]))
+
+    def test_a_run_ends_when_a_trading_day_is_missed(self):
+        archive = [{"type": "upper_circuit", "symbol": "ZZ.NS", "date": "2026-11-18"}, {"type": "upper_circuit", "symbol": "OTHER.NS", "date": "2026-11-19"},
+                   {"type": "upper_circuit", "symbol": "ZZ.NS", "date": "2026-11-20"}]
+        ctx = a.circuit_context([], None, archive, TODAY)
+        self.assertEqual(ctx["streaks"][("ZZ", "upper")], 1)
+
+    def test_tags_are_logged_and_summed_when_a_warning_settles(self):
+        rec = a.circuit_watch_records({"AllSec": {"data": [self.ROW]}}, None, TS, TODAY, self.followed())[0]
+        log = a.track_circuit_log(None, [rec], [], TODAY, True, False, TS)
+        self.assertEqual(sorted(log["alerts"][rec["id"]]["tags"]), sorted(rec["tags"]))
+        hit = {"type": "upper_circuit", "symbol": "ZZ.NS", "date": TODAY}
+        log = a.track_circuit_log(log, [rec, hit], [], TODAY, True, False, TS)
+        summary = a.circuit_log_summary(log)
+        self.assertEqual(summary["by_tag"]["news"], {"settled": 1, "hits": 1})
+
+
+class BandListTests(unittest.TestCase):
+    TEXT = 'Symbol,Series,Security Name,Band,Remarks\nAAA,EQ,A LTD,20,"-"\nBBB,EQ,B LTD,5,"-"\nCCC,EQ,C LTD,No Band,"-"\n,EQ,X,5,"-"\nDDD,EQ,D LTD,abc,"-"\n'
+
+    def test_parse_reads_bands_and_skips_bad_rows(self):
+        self.assertEqual(bands.parse(self.TEXT), {"AAA": 20.0, "BBB": 5.0, "CCC": 0.0})
+
+    def test_update_records_changes_between_lists_and_keeps_them_ten_days(self):
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc)
+        days = {"09122026": self.TEXT, "08122026": self.TEXT.replace("AAA,EQ,A LTD,20", "AAA,EQ,A LTD,10")}
+
+        def getter(url, headers=None, retries=2):
+            for stamp, text in days.items():
+                if stamp in url:
+                    return text.encode()
+            raise fetch.FetchError("404")
+        first = bands.update(None, now, {}, getter=getter, log=lambda *_: None)
+        self.assertEqual((first["date"], first["changes"]), ("2026-12-09", {}), "the first list has nothing to compare with")
+        days.pop("09122026")
+        days["09122026"] = self.TEXT
+        later = bands.update({**first, "date": "2026-12-08", "bands": bands.parse(days["08122026"]), "checked_at": None}, now, {}, getter=getter, log=lambda *_: None)
+        self.assertEqual(later["changes"], {"AAA": {"from": 10.0, "to": 20.0, "date": "2026-12-09"}})
+        self.assertEqual(bands.update(later, now, {}, getter=getter, log=lambda *_: None)["checked_at"], later["checked_at"], "not checked again within the hour")
+
+
+class MarketMovementTests(unittest.TestCase):
+    def row(self, symbol, ltp, change, band=20, turnover=3e8):
+        return {"symbol": symbol, "series": "EQ", "ltp": str(ltp), "change": str(change), "priceBand": str(band), "turnovercsv": turnover}
+
+    def test_an_index_move_the_same_way_adds_a_point_and_the_other_way_is_a_caution(self):
+        stock = {"ZZ.NS": {"price": 117, "sector": "Tech", "short": {"score": 40, "label": "Buy"}}}
+        upper = {"AllSec": {"data": [self.row("ZZ", 117, 17)]}}
+        base = a.circuit_watch_records(upper, None, TS, TODAY, stock, context=a.circuit_context([], None, [], TODAY))[0]
+        with_it = a.circuit_watch_records(upper, None, TS, TODAY, stock, context=a.circuit_context([], None, [], TODAY, index_pct=1.2))[0]
+        against = a.circuit_watch_records(upper, None, TS, TODAY, stock, context=a.circuit_context([], None, [], TODAY, index_pct=-1.2))[0]
+        self.assertEqual((with_it["points"], against["points"]), (base["points"] + 1, base["points"]))
+        self.assertIn("market_with", with_it["tags"])
+        self.assertIn("market_against", against["tags"])
+
+    def test_a_wave_of_upper_circuits_and_sector_peers_each_add_a_point(self):
+        hits = [self.row(f"H{i}", 120, 20) for i in range(10)]
+        stocks = {f"H{i}.NS": {"sector": "Metals"} for i in range(10)}
+        stocks["ZZ.NS"] = {"price": 117, "sector": "Metals", "short": {"score": 40, "label": "Buy"}}
+        upper = {"AllSec": {"data": hits + [self.row("ZZ", 117, 17)]}}
+        rec = a.circuit_watch_records(upper, None, TS, TODAY, stocks)[0]
+        self.assertIn("wave", rec["tags"])
+        self.assertIn("sector_wave", rec["tags"])
+        self.assertTrue(any("10 other Metals stocks" in r for r in rec["reasons"]))
+
+    def test_a_few_hits_are_not_a_wave(self):
+        stocks = {"ZZ.NS": {"price": 117, "sector": "Metals", "short": {"score": 40, "label": "Buy"}}}
+        upper = {"AllSec": {"data": [self.row("H1", 120, 20), self.row("ZZ", 117, 17)]}}
+        self.assertNotIn("wave", a.circuit_watch_records(upper, None, TS, TODAY, stocks)[0]["tags"])
