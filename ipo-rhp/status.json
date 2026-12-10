@@ -1,1 +1,1 @@
-{"v":1,"at":"2026-12-09T11:45:18+00:00","parser":1,"listed":37,"read":10,"parsed":7,"partial":1,"failed":2,"errors":[]}
+{"v":1,"at":"2026-12-10T03:24:05+00:00","parser":1,"listed":0,"read":8,"parsed":6,"partial":1,"failed":1,"errors":["rhp listing: https://www.sebi.gov.in/sebiweb/home/HomeAction.do: HTTP Error 404: 404","draft listing: https://www.sebi.gov.in/sebiweb/home/HomeAction.do: HTTP Error 404: 404"]}
