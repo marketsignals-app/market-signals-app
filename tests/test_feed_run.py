@@ -54,21 +54,21 @@ class RenderTests(unittest.TestCase):
         return digest_feeds.render_feed(items, [None] * len(items), TS, label, tags)
 
     def test_readings_are_a_numbered_entry_with_bullets_and_the_stock_hashtags(self):
-        text = self.render([signal()])[0][0]
+        text = self.render([{**signal(), "levels": {"price": 105.0, "risk_price": 95.0}}])[0][0]
         self.assertNotIn("<pre>", text, "small phones wrap tables: alerts are lists")
-        self.assertIn("1. <b>AXISBANK</b>", text)
-        self.assertIn("Score: +60 · Price: 100.00", text)
-        self.assertRegex(text, r"Ref: .* · Risk: ")
+        self.assertIn("1. <b>AXISBANK</b> · Score +60 · 100.00", text)
+        self.assertIn("🟢▲ BULLISH READINGS", text, "the direction is in the section title")
+        self.assertIn("Ref: 105.00 · Risk: 95.00", text)
         self.assertRegex(text, r"#AXISBANK #Bullish #WeeksView")
-        self.assertIn("Ref = nearest reference level", text)
+        self.assertIn("Ref = nearest resistance or support", text)
         self.assertIn("SEBI-registered", text)
 
     def test_movers_are_entries_and_the_words_are_a_bullet(self):
         small = {**mover("B.NS"), "small": True, "tags": ["+8.4%", "volume 7.9x average"]}
         text = self.render([mover("A.NS"), small])[0][0]
         self.assertNotIn("<pre>", text)
-        self.assertIn("2. <b>B</b>", text)
-        self.assertIn("Move: +8.4% · Price: 69.41", text)
+        self.assertIn("2. <b>B</b> · +8.4% · 69.41", text)
+        self.assertIn("🟢▲ RISING", text)
         self.assertIn("vol 7.9x; small stock", text)
         self.assertNotIn("B: vol", text, "the stock is the heading, so the bullet does not repeat it")
         self.assertIn("#A #Mover", text)
@@ -78,8 +78,8 @@ class RenderTests(unittest.TestCase):
         down = {**mover("C.NS"), "move": -9.0, "tags": ["-9.0%"]}
         text = self.render([mover("A.NS"), down, ipo])[0][0]
         self.assertLess(text.index("RISING"), text.index("FALLING"))
-        self.assertEqual(text.count("1. <b>"), 3, "numbering restarts in each section")
-        self.assertIn("Level: 258.00", text)
+        self.assertEqual(len(re.findall(r"1\. (?:\S+ )?<b>", text)), 3, "numbering restarts in each section")
+        self.assertIn("Listing-day level: 258.00", text)
 
     def test_a_feed_table_is_numbered_lines_with_its_source_and_hashtags(self):
         table = fi.indexes_table({"NIFTY 50": {"last": 25653.35, "pct": -0.57}, "INDIA VIX": {"last": 17.48, "pct": 0.94}}, NOW)
@@ -116,8 +116,9 @@ class RenderTests(unittest.TestCase):
                                                        {"date": "23-Nov-2026", "symbol": "BAD", "buySell": "SELL", "qty": "x", "watp": "1"}]}, "23-Nov-2026")
         self.assertEqual([r["symbol"] for r in rows], ["ABC.NS"], "only today's valid deals")
         text = self.render(rows)[0][0]
-        self.assertIn("Side: BUY · Qty: 5.2L · Price: 120.50", text)
-        self.assertIn("Value: 6.3cr", text)
+        self.assertIn("BUY 6.3cr · 120.50", text)
+        self.assertIn("Qty: 5.2L", text)
+        self.assertIn("Client: Xyz Fund", text)
         self.assertIn("Xyz Fund", text)
         self.assertIn("#BulkDeal", text)
 
@@ -230,7 +231,7 @@ class VolatilityBreachTests(unittest.TestCase):
         self.assertEqual(feeds.settings()["volatility"]["every"], 15)
         items, _ = fi.volatility_breach_items([self.record()], {"A.NS": self.quote(1025.0, 2.5)}, True, {}, TS, "2026-11-23")
         text = digest_feeds.render_feed(items, [None], TS, "Volatility breaches", ["#VolatilityBreaches"])[0][0]
-        self.assertIn("Move: +2.5% · x Range: 2.5x", text)
+        self.assertIn("+2.5% · 2.5x its usual range", text)
         self.assertIn("Price: 1,025.0 · Prev: 1,000.0", text)
         self.assertIn("#VolatilityBreach", text)
         self.assertEqual(feeds.feed_for(items[0]), "volatility")
@@ -351,7 +352,7 @@ class NewsDigestTests(unittest.TestCase):
                  "link": "https://x.com/a.pdf"}
         items, _ = fi.filing_entries([story], {}, TS)
         text = digest_feeds.render_feed(items, [None], TS, "Important filings", ["#Filings"])[0][0].lower()
-        self.assertIn("importance: 85 of 100", text)
+        self.assertIn("importance: 85/100", text)
         self.assertNotIn("sentiment", text)
 
 
@@ -509,3 +510,78 @@ class PhoneWidthTests(unittest.TestCase):
             text = self.text_of(items)
             self.assertNotIn("<pre>", text, items[0]["kind"])
             self.assertIn("Educational information", text)
+
+
+class LayoutTests(unittest.TestCase):
+    """One headline per alert, direction in the section title, and the framing said once per message."""
+    def render(self, items, label="Feed"):
+        return digest_feeds.render_feed(items, [None] * len(items), TS, label, ["#Feed"])[0][0]
+
+    def watch(self, symbol, name):
+        return {"kind": "line", "feed": "circuits", "title": fi.UP + " NEAR UPPER LIMIT NOW", "symbol": symbol, "name": name, "tags": [fi.symbol_tag(symbol), "#NearCircuit", "#Extra", "#More"],
+                "stats": {"band": 20, "price": 512.4, "move_pct": 17.0, "turnover": 4.2e8, "progress": 0.85, "limit": 600.0, "points": 2, "reasons": ["breakout pattern"], "cautions": ["on the ASM list"]}}
+
+    def test_a_live_circuit_warning_shows_its_evidence_and_the_caveat_once(self):
+        text = self.render([self.watch("AAA.NS", "Aaa Ltd"), self.watch("BBB.NS", "Bbb Ltd")], "Circuit hits")
+        self.assertIn("1. <b>Aaa Ltd</b> · +17.0% · 512.4", text)
+        self.assertIn("For: breakout pattern", text)
+        self.assertIn("Against: on the ASM list", text)
+        self.assertIn("Limit: 600.00 · Reached: 85% of the way", text)
+        self.assertEqual(text.count("A possibility, not a prediction"), 1, "said once per message, not under every stock")
+        self.assertEqual(text.count("Prices in rupees"), 1)
+
+    def test_hashtags_are_limited_to_three(self):
+        text = self.render([self.watch("AAA.NS", "Aaa Ltd")])
+        self.assertIn("#AAA #NearCircuit #Extra", text)
+        self.assertNotIn("#More", text)
+
+    def test_the_section_title_is_dropped_when_the_header_already_says_it(self):
+        text = digest_feeds.render_feed([fi.indexes_table({"NIFTY 50": {"last": 25000.0, "pct": 0.5}}, datetime.now(fi.IST))], [None], TS, "Indexes", ["#Indexes"])[0][0]
+        self.assertEqual(text.count("INDEXES"), 0)
+        self.assertIn("Nifty 50", text)
+
+    def test_a_reading_with_no_levels_has_no_empty_ref_and_risk_line(self):
+        text = self.render([{**signal(), "levels": None}])
+        self.assertNotIn("Ref:", text)
+        self.assertNotIn("Risk: -", text)
+
+    def test_share_action_dates_say_tomorrow_and_never_use_month_day(self):
+        item = {"kind": "entry", "title": "SHARE ACTIONS COMING UP", "heading": "x", "points": [], "symbol": "AAA.NS", "name": "Aaa Ltd", "tags": ["#AAA"],
+                "stats": {"label": "Dividend Rs 5", "ex": "2026-11-24", "record": "2026-11-25"}}
+        text = self.render([item], "Share actions coming up")
+        self.assertIn("Dividend Rs 5 · ex 24 Nov (tomorrow)", text)
+        self.assertIn("Record date: 25 Nov", text)
+
+    def test_volatility_and_bulk_rows_carry_their_own_direction(self):
+        down = {"kind": "bulk", "symbol": "AAA.NS", "name": "Aaa Ltd", "side": "SELL", "qty": 1e6, "price": 100.0, "value": 1e8, "client": ""}
+        text = self.render([down], "Bulk deals")
+        self.assertIn("1. 🔴▼ <b>Aaa Ltd</b> · SELL 10.0cr · 100.00", text)
+        self.assertNotIn("Client:", text, "an empty client is not printed")
+
+    def test_sectors_are_split_into_strongest_and_weakest(self):
+        sectors = [{"sector": n, "d1": d, "d5": d, "n": 5} for n, d in [("IT", 2.0), ("Pharma and Health", 1.0), ("Financials", 0.5), ("Real Estate", -0.5), ("Industrials", -1.0), ("Materials", -2.0)]]
+        text = digest_feeds.render_feed([fi.sectors_table(sectors, datetime.now(fi.IST))], [None], TS, "Sector growth", ["#Sectors"])[0][0]
+        self.assertLess(text.index("Strongest today"), text.index("Weakest today"))
+
+    def test_a_surveillance_line_has_the_company_in_bold(self):
+        item = {"kind": "line", "feed": "surveillance", "title": "ASM LIST", "text": "Aaa Ltd · Added to ASM stage 2", "symbol": "AAA.NS", "name": "Aaa Ltd", "tags": ["#AAA", "#ASM"], "stats": {"plain": "Added to ASM stage 2"}}
+        self.assertIn("1. <b>Aaa Ltd</b> · Added to ASM stage 2", self.render([item], "Surveillance and F&O ban"))
+
+    def test_an_event_without_a_detail_does_not_repeat_its_title(self):
+        events = [{"date": "2026-11-23", "market": "IN", "verification": "CONFIRMED", "name": "Aaa Ltd", "symbol": "AAA.NS", "title": "Ex-dividend", "type": "ex_dividend", "detail": "", "source": "NSE"}]
+        text = self.render(fi.events_today_entries(events, "2026-11-23"), "Today's events")
+        self.assertEqual(text.count("Ex-dividend"), 1)
+
+    def test_the_weekly_track_record_lists_each_figure_once(self):
+        record = {"overall": {"n": 23, "target_pct": 17.4, "stop_pct": 78.3, "expired_pct": 4.3, "reliable": False}, "open": 12, "void": 14, "min_sample": 30}
+        text = self.render(fi.weekly_entries(record, {}, {}), "Weekly summary")
+        self.assertEqual(text.count("17.4%"), 1)
+        self.assertIn("too few to read a rate from", text)
+
+    def test_an_index_alert_shows_its_direction_and_a_brief_does_not_say_its_name_three_times(self):
+        text = self.render([fi.index_alert_entry({"name": "NIFTY 50", "last": 24100.5, "tags": ["-2.1%"]}, datetime(2026, 11, 23, 10, 0, tzinfo=fi.IST))], "Urgent")
+        self.assertIn("1. 🔴▼ <b>Nifty 50</b> · -2.1%", text)
+        brief = {"kind": "brief", "symbol": "", "name": "India post-close brief", "window": "in_postclose", "lines": ["Nifty 50 closed at 25,100.5"], "ts": TS}
+        text = self.render([brief], "India post-close brief")
+        self.assertEqual(text.count("India post-close brief"), 1)
+        self.assertNotIn("MARKET BRIEF", text)

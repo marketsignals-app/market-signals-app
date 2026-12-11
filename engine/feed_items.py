@@ -106,13 +106,14 @@ def commodities_table(watch, now):
         except (TypeError, ValueError):
             pass
         rupees = f" (₹{w['price'] * rate:,.0f})" if prefix and rate else ""
-        rows.append([w["name"], f"{prefix}{w['price']:,.2f}{rupees}", _signed(w.get("change_pct"))])
+        sign = "₹" if w["kind"] == "currency" else ""
+        rows.append([w["name"], f"{prefix}{sign}{w['price']:,.2f}{rupees}", _signed(w.get("change_pct"))])
         labels.append(w["name"])
         dates.append(f"{w['name']} {_pretty_date(w.get('as_of'))}{' STALE' if age is not None and age > STALE_DAYS else ''}")
     if not rows:
         return None
-    return {"kind": "table", "feed": "commodities", "title": "COMMODITIES", "header": ["", "Price", "Day"], "rows": rows, "notes": ["Data dates: " + ", ".join(dates)],
-            "source": "Yahoo Finance, delayed; no second source. Data older than 2 days is marked STALE", "tags": tags("#Commodities", *labels)}
+    return {"kind": "table", "feed": "commodities", "title": "COMMODITIES AND CURRENCY", "header": ["", "Price", "Day"], "rows": rows, "notes": ["Data dates: " + ", ".join(dates)],
+            "source": "Yahoo Finance, delayed. Data over 2 days old is marked STALE", "tags": tags("#Commodities", *labels)}
 
 
 SECTOR_SHORT = {"Metals and Mining": "Metals", "Pharma and Health": "Pharma", "Real Estate": "Realty", "Financials": "Financials", "Industrials": "Industrials", "Materials": "Materials",
@@ -132,7 +133,7 @@ def sectors_table(sectors, now, count=3):
     rows += [[name(s), _signed(s["d1"]), _signed(s.get("d5"), 1)] for s in bottom]
     counts += [[name(s), str(s.get("n"))] for s in bottom]
     return {"kind": "table", "feed": "sectors", "title": "SECTOR GROWTH", "header": ["Sector", "Today", "5 days"], "rows": rows, "more": [{"header": ["Sector", "Stocks"], "rows": counts}],
-            "labelled": True, "notes": [f"The first {len(top)} are the strongest today" + (f", the last {len(bottom)} the weakest" if bottom else "")],
+            "labelled": True, "split": (len(top), "Strongest today", "Weakest today") if bottom else None, "notes": [],
             "source": f"average move of the stocks of our list in each sector, {_stamp(now)}", "tags": tags("#Sectors", *[s["sector"] for s in top + bottom])}
 
 
@@ -214,7 +215,7 @@ def events_today_entries(events, today_iso, limit=12):
         if e.get("date") != today_iso or e.get("market") != "IN" or e.get("verification") != "CONFIRMED":
             continue
         official = e.get("official") or {}
-        points = [e.get("detail") or e.get("title") or "", f"Source: {e.get('source') or 'official'}"]
+        points = [e.get("detail") or "", f"Source: {e.get('source') or 'official'}"]
         out.append({"kind": "entry", "title": "TODAY'S EVENTS", "heading": f"{e.get('name') or e.get('symbol')}: {e.get('title') or e.get('type')}", "points": [p for p in points if p],
                     "tags": tags(symbol_tag(e.get("symbol")), "#Events", word_tag(e.get("type"))), "link": official.get("link") or ""})
     return out[:limit]
@@ -244,7 +245,7 @@ def weekly_entries(track_record, learning_summary, health):
         kv = [["Settled calls", str(n)], ["Still open", str(track_record.get("open", 0))], ["Voided", str(track_record.get("void", 0))]]
         if n:
             kv += [["Reached target", f"{overall.get('target_pct')}%"], ["Hit risk level", f"{overall.get('stop_pct')}%"], ["Expired", f"{overall.get('expired_pct')}%"]]
-        out.append({"kind": "entry", "title": "WEEKLY SUMMARY", "heading": "Track record", "points": points[1:], "tags": tags("#Weekly", "#TrackRecord"), "stats": {"kv": kv}})
+        out.append({"kind": "entry", "title": "WEEKLY SUMMARY", "heading": "Track record", "points": points[2:], "tags": tags("#Weekly", "#TrackRecord"), "stats": {"kv": kv}})
     validation = (learning_summary or {}).get("validation") or {}
     if validation:
         points = []
@@ -340,20 +341,53 @@ def volatility_breach_items(records, quotes, india_open, seen, now_ts, today_iso
 CORP_TYPES = ("merger", "demerger", "scheme", "open_offer", "bonus", "split", "buyback", "rights", "record_date", "suspension", "delisting")
 UP, DOWN = "\U0001F7E2\u25B2", "\U0001F534\u25BC"              # green up triangle for upper circuits, red down triangle for lower ones
 LINE_FEEDS = {"upper_circuit": ("circuits", f"{UP} UPPER CIRCUIT", "#UpperCircuit"), "lower_circuit": ("circuits", f"{DOWN} LOWER CIRCUIT", "#LowerCircuit"),
-              "circuit_watch_up": ("circuits", f"{UP} HEADING FOR UPPER CIRCUIT", "#CircuitWatch"), "circuit_watch_down": ("circuits", f"{DOWN} HEADING FOR LOWER CIRCUIT", "#CircuitWatch"), "fo_ban": ("surveillance", "F&O BAN", "#FnOBan"),
-              "asm": ("surveillance", "ASM LIST", "#ASM"), "gsm": ("surveillance", "GSM LIST", "#GSM"), "gap_up": ("gaps", "GAP UP AT THE OPEN", "#GapUp"),
-              "gap_down": ("gaps", "GAP DOWN AT THE OPEN", "#GapDown")}
-CIRCUIT_ORDER = {f"{UP} UPPER CIRCUIT": 1, f"{UP} HEADING FOR UPPER CIRCUIT": 2, f"{DOWN} LOWER CIRCUIT": 3, f"{DOWN} HEADING FOR LOWER CIRCUIT": 4}
+              "circuit_watch_up": ("circuits", f"{UP} NEAR UPPER LIMIT NOW", "#NearCircuit"), "circuit_watch_down": ("circuits", f"{DOWN} NEAR LOWER LIMIT NOW", "#NearCircuit"), "fo_ban": ("surveillance", "F&O BAN", "#FnOBan"),
+              "asm": ("surveillance", "ASM LIST", "#ASM"), "gsm": ("surveillance", "GSM LIST", "#GSM"), "gap_up": ("gaps", f"{UP} GAP UP AT THE OPEN", "#GapUp"),
+              "gap_down": ("gaps", f"{DOWN} GAP DOWN AT THE OPEN", "#GapDown")}
+CIRCUIT_ORDER = {f"{UP} UPPER CIRCUIT": 1, f"{UP} NEAR UPPER LIMIT NOW": 2, f"{DOWN} LOWER CIRCUIT": 3, f"{DOWN} NEAR LOWER LIMIT NOW": 4}
+NOT_A_PREDICTION = "A possibility, not a prediction: the exchange does not publish the pending buy and sell orders that decide it."
 # Paperwork that follows an announcement already posted, or concerns debt rather than the shares: it is kept on the website but not posted to the channel.
-PROCEDURAL = re.compile(r"\bISIN\b|listing and trading|completion of|closure of|post[- ]buyback|newspaper|outcome of board|certified (true )?cop|effective date|debenture|\bNCDs?\b", re.I)
+PROCEDURAL = re.compile(r"copy of email|conversion of partly|\bISIN\b|listing and trading|completion of|closure of|post[- ]buyback|newspaper|outcome of board|certified (true )?cop|effective date|debenture|\bNCDs?\b", re.I)
+REPEAT_DAYS = 3                      # the same kind of action for the same company is posted once in this many days: filings for one buyback come in a string
+INFORMED = re.compile(r"^.*?\bhas (?:informed|intimated|submitted)(?: to)?(?: the Exchange)?\s*(?:about|that|regarding|of)?\s*", re.I)
+SUFFIX = re.compile(r"\s+(Limited|Ltd\.?)$", re.I)
+MONEY = r"(?:Rs\.?|INR|\u20b9)\s*([\d,]+(?:\.\d+)?)"
 LIMITS = {"corp_actions": 10, "circuits": 15, "surveillance": 10, "gaps": 10}
+
+
+def corp_facts(r):
+    """The figures a holder acts on, read from the filing's title and detail: split face values, a price per share, a bonus or rights ratio, and the ex and record dates."""
+    title, detail, out = r.get("title") or "", r.get("detail") or "", []
+    split = re.search(r"From\s+" + MONEY + r"\s*/?-?\s*(?:Per Share\s*)?To\s+(?:Re\.?|Rs\.?|INR|\u20b9)\s*([\d,]+(?:\.\d+)?)", title, re.I)
+    if split:
+        out.append(f"Face value Rs {split.group(1)} to Rs {split.group(2)}")
+    price = re.search(MONEY + r"\s*(?:/-)?\s*(?:per|each)\b", title, re.I) or re.search(r"\bat (?:a price of )?" + MONEY, title, re.I)
+    if price and not split:
+        out.append(f"Rs {price.group(1)} per share")
+    ratio = re.search(r"\b(\d{1,3})\s*:\s*(\d{1,3})\b", title) if r.get("type") in ("bonus", "rights") else None
+    if ratio:
+        out.append(f"Ratio {ratio.group(1)}:{ratio.group(2)}")
+    if detail:
+        out.append(re.sub(r"\d{4}-\d{2}-\d{2}", lambda m: _pretty_date(m.group(0)), detail))
+    return out
+
+
+def corp_points(r):
+    """The bullets of a corporate-action post: the figures first, then what the filing says without the 'X has informed the Exchange about' lead, then the source."""
+    title = INFORMED.sub("", r["title"]).strip(" .") or r["title"]
+    title = title[:1].upper() + title[1:]
+    plain = lambda text: re.sub(r"[^a-z]", "", str(text).lower())
+    facts = corp_facts(r)
+    says_nothing_more = plain(title) == plain(r.get("label")) or (facts and len(title) <= 20) or re.match(r"face value split", title, re.I) and facts
+    points = (["; ".join(facts)] if facts else []) + ([] if says_nothing_more else [title])
+    return points + [f"Source: {r['source']}" + (f" \u00b7 {_pretty_date(r['date'])}" if r.get("date") else "")]
 
 
 def action_alert_items(records, seen, now_ts, baseline=False):
     """(items, seen): Telegram items for records not alerted before. `seen` is {record id: ts} (kept 5 days). With baseline=True (the first run) the records are only remembered,
     so the first run does not send everything the exchange published in the last days. Additions to surveillance lists are alerted; removals stay on the website."""
     seen = {k: v for k, v in (seen or {}).items() if now_ts - v <= 5 * 86400}
-    items, per_feed, posted = [], {}, set()          # posted: one post per company and kind in a run, so repeat filings do not repeat
+    items, per_feed = [], {}
     for r in records or []:
         if r["id"] in seen:
             continue
@@ -362,9 +396,10 @@ def action_alert_items(records, seen, now_ts, baseline=False):
             continue
         kind = r["type"]
         if kind in CORP_TYPES:
-            if PROCEDURAL.search(r["title"]) or (kind, r["symbol"]) in posted:
+            repeats = [f"repeat|{kind}|{r['symbol']}", f"repeat|{r['symbol']}|{INFORMED.sub('', r['title'])[:80].lower()}"]       # the same kind for a company, or the same filing filed under two kinds
+            if PROCEDURAL.search(r["title"]) or any(now_ts - seen.get(k, 0) <= REPEAT_DAYS * 86400 for k in repeats):
                 continue
-            posted.add((kind, r["symbol"]))
+            seen.update({k: now_ts for k in repeats})
             feed, title = "corp_actions", None
         elif kind in LINE_FEEDS:
             if kind in ("asm", "gsm") and r["title"].startswith("Removed"):
@@ -376,8 +411,8 @@ def action_alert_items(records, seen, now_ts, baseline=False):
             continue
         per_feed[feed] = per_feed.get(feed, 0) + 1
         if feed == "corp_actions":
-            points = [r["title"]] + ([r["detail"]] if r.get("detail") else []) + [f"Source: {r['source']}" + (f" · {r['date']}" if r.get("date") else "")]
-            items.append({"kind": "entry", "feed": "corp_actions", "title": "CORPORATE ACTIONS", "heading": f"{r['name']}: {r['label']}", "points": points,
+            points = corp_points(r)
+            items.append({"kind": "entry", "feed": "corp_actions", "title": "CORPORATE ACTIONS", "heading": f"{SUFFIX.sub('', r['name'])}: {r['label']}", "points": points,
                           "tags": tags(symbol_tag(r["symbol"]), word_tag(r["label"]), "#CorporateAction"), "link": r.get("link") or "", "symbol": r["symbol"]})
             continue
         stats = None
@@ -385,7 +420,7 @@ def action_alert_items(records, seen, now_ts, baseline=False):
             stats = {"band": r["band"], "price": r["price"], "move_pct": r["move_pct"], "turnover": r["turnover"]}
             text = f"{r['name']} · {r['label']} ({r['band']:g}% band) · \u20b9{r['price']:,.2f} · {r['move_pct']:+.1f}% · turnover \u20b9{r['turnover'] / 1e7:,.1f} cr"
         elif kind in ("circuit_watch_up", "circuit_watch_down"):
-            stats = {"band": r["band"], "price": r["price"], "move_pct": r["move_pct"], "turnover": r["turnover"], "progress": r["progress"], "limit": r["limit"], "points": r["points"]}
+            stats = {"band": r["band"], "price": r["price"], "move_pct": r["move_pct"], "turnover": r["turnover"], "progress": r["progress"], "limit": r["limit"], "points": r["points"], "reasons": r["reasons"], "cautions": r["cautions"]}
             text = (f"{r['name']} · {r['title']} · ₹{r['price']:,.2f} · {r['move_pct']:+.1f}% · limit ₹{r['limit']:,.2f} · turnover ₹{r['turnover'] / 1e7:,.1f} cr"
                     + (f" · {', '.join(r['reasons'])}" if r["reasons"] else " · price and volume only") + (f" · caution: {', '.join(r['cautions'])}" if r["cautions"] else ""))
         elif kind in ("gap_up", "gap_down"):
@@ -393,6 +428,7 @@ def action_alert_items(records, seen, now_ts, baseline=False):
             text = f"{r['name']} · {r['title']} · now \u20b9{r['price']:,.2f}"
         else:
             text = f"{r['name']} · {r['title']}"
+            stats = {"plain": r["title"]}
         items.append({"kind": "line", "feed": feed, "title": title, "text": text, "tags": tags(symbol_tag(r["symbol"]), hashtag), "symbol": r["symbol"], "stats": stats})
     items.sort(key=lambda i: CIRCUIT_ORDER.get(i["title"], 0))       # upper circuits first, then lower, each kept together so a feed shows two clear sections
     return items, seen
@@ -418,13 +454,11 @@ def circuit_next_entries(records, today_iso, limit=10):
     for c in sorted(ranked, key=lambda c: c["direction"] != "upper"):          # upper first, then lower; each keeps its score order
         word = "upper" if c["direction"] == "upper" else "lower"
         what = f"hit the {word} circuit today" if c["hit"] else f"got {c['progress'] * 100:.0f}% of the way to the {word} circuit today"
-        figures = f"{c['name']} · ₹{c['price']:,.2f} · {c['move_pct']:+.1f}% · turnover ₹{c['turnover'] / 1e7:,.1f} cr" if c.get("price") else c["name"]
-        points = [figures, "Evidence: " + (", ".join(c["reasons"]) if c["reasons"] else "price and volume only")]
-        if c["cautions"]:
-            points.append("Caution: " + ", ".join(c["cautions"]))
-        points.append("A possibility, not a prediction: the exchange does not publish the pending buy and sell orders that decide it.")
-        out.append({"kind": "entry", "title": f"{UP if word == 'upper' else DOWN} {word.upper()} CIRCUIT WATCH FOR THE NEXT SESSION", "heading": f"{c['name']}: {what}", "points": points, "tags": tags(symbol_tag(c["symbol"]), "#CircuitWatch"),
-                    "symbol": c["symbol"], "stats": {"direction": c["direction"], "hit": c["hit"], "score": c["score"], "points": c["points"], "turnover": c["turnover"]}})
+        move = c.get("move_pct")
+        points = ["Evidence: " + (", ".join(c["reasons"]) if c["reasons"] else "price and volume only")] + (["Caution: " + ", ".join(c["cautions"])] if c["cautions"] else [])
+        out.append({"kind": "entry", "title": f"{UP if word == 'upper' else DOWN} {word.upper()} CIRCUIT WATCH, NEXT SESSION", "heading": f"{c['name']}: {what}", "points": points, "tags": tags(symbol_tag(c["symbol"]), "#CircuitWatch"),
+                    "symbol": c["symbol"], "name": c["name"], "stats": {"direction": c["direction"], "hit": c["hit"], "score": c["score"], "points": c["points"], "turnover": c["turnover"], "what": what,
+                                                                         "price": c.get("price"), "move_pct": move, "reasons": c["reasons"], "cautions": c["cautions"]}})
     return out
 
 

@@ -117,7 +117,7 @@ class CircuitWatchTests(unittest.TestCase):
         records = self.watch([self.row("A", 116.0, 16.0, 20), self.row("B", 119.0, 19.0, 20)], stocks={"A.NS": self.stock(), "B.NS": self.stock(patterns=[])})
         self.assertEqual([r["symbol"] for r in records], ["A.NS", "B.NS"], "more evidence first")
         items, _ = fi.action_alert_items(records, {}, TS)
-        self.assertEqual(items[0]["title"], fi.UP + " HEADING FOR UPPER CIRCUIT")
+        self.assertEqual(items[0]["title"], fi.UP + " NEAR UPPER LIMIT NOW")
         self.assertIn("breakout pattern", items[0]["text"])
 
     def test_a_warning_is_one_record_per_stock_and_day(self):
@@ -187,9 +187,9 @@ class CircuitLogTests(unittest.TestCase):
     def test_the_next_session_entries_name_the_evidence_and_say_it_is_not_certain(self):
         entries = fi.circuit_next_entries([self.rec("upper_circuit", "AAA", points=3, reasons=["breakout pattern", "news tone is positive"], cautions=["loss-making on the last reported year"])], TODAY)
         self.assertEqual(len(entries), 1)
-        text = " ".join(entries[0]["points"])
-        self.assertIn("breakout pattern, news tone is positive", text)
-        self.assertIn("Caution: loss-making", text)
+        text = digest_feeds.render_feed(entries, [None], TS, "Circuit watch for the next session", ["#CircuitWatch"])[0][0]
+        self.assertIn("For: breakout pattern, news tone is positive", text)
+        self.assertIn("Against: loss-making", text)
         self.assertIn("A possibility, not a prediction", text)
         self.assertEqual(entries[0]["heading"], "AAA: hit the upper circuit today")
         self.assertEqual(fi.circuit_next_entries([], TODAY), [])
@@ -389,7 +389,45 @@ class CorporateActionTrimTests(unittest.TestCase):
                    self.rec(6, "split", "E.NS", "Face Value Split (Sub-Division) - From Rs 10 To Rs 2")]
         items, seen = fi.action_alert_items(records, {}, 1765000000)
         self.assertEqual([i["symbol"] for i in items], ["A.NS", "E.NS"])
-        self.assertEqual(len(seen), 6, "trimmed records are still remembered, so they are not reconsidered")
+        self.assertEqual(len([k for k in seen if not k.startswith("repeat|")]), 6, "trimmed records are still remembered, so they are not reconsidered")
+
+
+class CorporateActionTextTests(unittest.TestCase):
+    def rec(self, kind, title, detail="", label=None, symbol="A.NS", i=1):
+        return {"id": f"r{i}", "type": kind, "symbol": symbol, "name": "Aaa Industries Limited", "label": label or kind.title(), "title": title, "detail": detail, "source": "NSE", "date": "2026-12-10"}
+
+    def points(self, *records):
+        items, _ = fi.action_alert_items(list(records), {}, 1765000000)
+        return items
+
+    def test_the_lead_in_is_dropped_and_the_company_suffix_is_left_off_the_heading(self):
+        item = self.points(self.rec("merger", "Aaa Industries Limited has informed the Exchange about Plan of Merger of wholly owned subsidiaries"))[0]
+        self.assertEqual(item["heading"], "Aaa Industries: Merger")
+        self.assertEqual(item["points"][0], "Plan of Merger of wholly owned subsidiaries")
+
+    def test_split_figures_and_dates_come_first_and_the_title_is_not_repeated(self):
+        item = self.points(self.rec("split", "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share", "Ex-date 2026-12-10, Record date 2026-12-10", "Stock split"))[0]
+        self.assertEqual(item["points"][0], "Face value Rs 10 to Rs 2; Ex-date 10 Dec, Record date 10 Dec")
+        self.assertEqual(len(item["points"]), 2, "the figures and the source: the title says nothing more")
+
+    def test_a_price_per_share_and_a_ratio_are_read_from_the_title(self):
+        self.assertIn("Rs 350 per share", self.points(self.rec("buyback", "Board approved buyback of shares at Rs 350 per share"))[0]["points"][0])
+        self.assertIn("Ratio 1:1", self.points(self.rec("bonus", "Board recommended bonus shares in the ratio 1:1"))[0]["points"][0])
+
+    def test_a_title_that_only_repeats_the_kind_is_not_a_bullet(self):
+        item = self.points(self.rec("buyback", "Buyback"))[0]
+        self.assertEqual(item["points"], ["Source: NSE \u00b7 10 Dec"])
+
+    def test_the_same_kind_for_a_company_waits_three_days_and_one_filing_is_not_posted_under_two_kinds(self):
+        first = self.rec("buyback", "Aaa has informed the Exchange about Buyback")
+        items, seen = fi.action_alert_items([first], {}, 1765000000)
+        self.assertEqual(len(items), 1)
+        later = {**first, "id": "r2", "title": "Aaa has informed the Exchange about public Announcement - Buyback of Shares"}
+        self.assertEqual(fi.action_alert_items([later], seen, 1765000000 + 86400)[0], [], "another filing of the same kind a day later")
+        self.assertEqual(len(fi.action_alert_items([{**later, "id": "r3"}], seen, 1765000000 + 4 * 86400)[0]), 1, "four days later it is news again")
+        one = self.rec("merger", "Aaa has informed the Exchange regarding Record Date fixed for 18 Dec", i=1, symbol="B.NS")
+        two = {**one, "id": "r9", "type": "record_date", "label": "Record date"}
+        self.assertEqual(len(self.points(one, two)), 1)
 
 
 class CircuitContextTests(unittest.TestCase):
