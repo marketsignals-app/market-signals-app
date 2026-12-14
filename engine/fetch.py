@@ -153,8 +153,17 @@ def expected_session(now_ts):
     return day.isoformat()
 
 
-def fetch_chart(symbol, range_="5y", min_bars=MIN_BARS, short_retries=1):
-    """Download and clean one stock's history. A too-short answer is retried once after a pause.
+def retry_url(symbol, range_, attempt):
+    """The URL for a retry of a too-short answer: a fresh query string, and from the second retry a shorter range."""
+    url = CHART_URL.format(symbol=urllib.parse.quote(symbol), range="1mo" if attempt >= 2 else range_)
+    return url + f"&_={int(time.time())}{attempt}"
+
+
+def fetch_chart(symbol, range_="5y", min_bars=MIN_BARS, short_retries=2):
+    """Download and clean one stock's history. A too-short answer is retried (twice) after a pause, each time with a changed URL.
+
+    Yahoo's cache can keep answering a recently listed stock with only its first bar. Asking for the same URL again returns the same
+    cached answer, so the first retry adds a cache-breaking parameter and the second also asks for a shorter range.
 
     A series that lags its own last trade is fetched once more with a changed URL (so no cache can answer it). If it still lags, the result is
     returned with chart["lagging"] = True so the caller does not record a call at its stale price."""
@@ -162,7 +171,7 @@ def fetch_chart(symbol, range_="5y", min_bars=MIN_BARS, short_retries=1):
     chart = None
     for attempt in range(short_retries + 1):
         try:
-            payload = json.loads(http_get(url))
+            payload = json.loads(http_get(retry_url(symbol, range_, attempt) if attempt else url))
         except (ValueError, UnicodeDecodeError) as err:
             raise FetchError(f"{symbol}: bad JSON ({err})")
         try:

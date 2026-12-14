@@ -437,7 +437,24 @@ class FetchTests(unittest.TestCase):
         with patch("engine.fetch.http_get", return_value=short) as get, patch("engine.fetch.time.sleep"):
             with self.assertRaises(fetch.ShortSeriesError):
                 fetch.fetch_chart("NEW.NS", "5y", 5)
-        self.assertEqual(get.call_count, 2)
+        self.assertEqual(get.call_count, 3)
+
+    def test_retries_ask_with_a_changed_url_and_then_a_shorter_range(self):
+        short = json.dumps(self.short_payload(1)).encode()
+        urls = []
+
+        def fake_get(url, **kwargs):
+            urls.append(url)
+            return short
+
+        with patch("engine.fetch.http_get", side_effect=fake_get), patch("engine.fetch.time.sleep"):
+            with self.assertRaises(fetch.ShortSeriesError):
+                fetch.fetch_chart("NEW.NS", "5y", 5)
+        self.assertEqual(len({u for u in urls}), 3)
+        self.assertIn("range=5y", urls[0])
+        self.assertIn("range=5y", urls[1])
+        self.assertIn("&_=", urls[1])
+        self.assertIn("range=1mo", urls[2])
 
     def test_other_failures_are_not_retried(self):
         with patch("engine.fetch.http_get", return_value=b"not json") as get, patch("engine.fetch.time.sleep") as pause:
