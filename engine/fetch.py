@@ -69,7 +69,12 @@ def clean_chart(payload, symbol, min_bars=MIN_BARS):
         # as if nobody traded it and skew every volume-based indicator.
         bars["v"].append(None if v is None else float(v))
     if len(bars["c"]) < min_bars:
-        raise ShortSeriesError(f"{symbol}: only {len(bars['c'])} usable bars")
+        error = ShortSeriesError(f"{symbol}: only {len(bars['c'])} usable bars")
+        error.bars, error.meta = bars, {"currency": meta.get("currency"), "exchange": meta.get("fullExchangeName"), "name": meta.get("longName") or meta.get("shortName"),
+                                         "market_time": meta.get("regularMarketTime"), "gmtoffset": offset,
+                                         "session_start": ((meta.get("currentTradingPeriod") or {}).get("regular") or {}).get("start"),
+                                         "session_end": ((meta.get("currentTradingPeriod") or {}).get("regular") or {}).get("end")}
+        raise error      # carries what Yahoo did return, so a fallback source can add to it
 
     dividends = sorted(
         (int(d["date"]), float(d["amount"]))

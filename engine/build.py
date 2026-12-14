@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import digest, event_news, events, market as market_view, ratios, verify
 from . import ipo_rhp_data
-from . import actions, actions_run, alert_memory, bands, digest_feeds, feed_items, feed_run, feeds, ledger_git, manifest, ai_sentiment, catalog, data_learning, evidence, learning, news_ai, news_intel, news_sources, nse_live, sentiment, provenance, statements, universe_sync, alerts, backtest, costs, deals_live, sessions, wide, discover, membership as index_membership, official, dividends, exchange, fetch, fundamentals, ipo_gmp, ledger, news, patterns, risk, signals, tracking
+from . import actions, actions_run, alert_memory, bands, digest_feeds, feed_items, feed_run, feeds, ledger_git, manifest, ai_sentiment, catalog, data_learning, evidence, learning, news_ai, news_intel, news_sources, nse_live, sentiment, provenance, statements, universe_sync, alerts, backtest, costs, deals_live, sessions, wide, discover, membership as index_membership, official, dividends, exchange, fetch, fundamentals, ipo_gmp, ledger, news, nse_bars, patterns, risk, signals, tracking
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKERS = 6
@@ -214,7 +214,10 @@ def scrub(value):
 def analyse(entry, ctx):
     symbol, market = entry["symbol"], entry["market"]
     min_bars = 5 if entry.get("new") else fetch.MIN_BARS
-    chart = fetch.fetch_chart(symbol, "5y", min_bars)
+    try:
+        chart = fetch.fetch_chart(symbol, "5y", min_bars)
+    except fetch.ShortSeriesError as err:
+        chart = nse_bars.fallback(err, symbol, entry.get("listed"), ctx["today"], min_bars)       # Yahoo's history is too short: rebuild it from the NSE's own files
     live_bars = chart["bars"]
     ctx.get("bars", {})[symbol] = live_bars
     # While the market is open Yahoo's newest daily bar is today's unfinished candle (live price, range so far and only the
@@ -281,7 +284,7 @@ def analyse(entry, ctx):
         "symbol": symbol, "name": entry["name"], "market": market,
         "sector": "Other" if relabelled else entry["sector"],
         "tags": [] if relabelled else entry.get("tags", []), "new": is_new, "listed": entry.get("listed"),
-        "currency": chart["meta"]["currency"], "exchange": chart["meta"]["exchange"],
+        "currency": chart["meta"]["currency"], "exchange": chart["meta"]["exchange"], "history_source": chart.get("source", "yahoo"),
         "price": r(price), "change_pct": r(change, 2), "as_of": live_bars["d"][-1], "stale": age_days > STALE_DAYS,
         "series_lag": bool(chart.get("lagging")) or live_bars["d"][-1] < fetch.expected_session(ctx["now_ts"]),      # the price series misses the newest session, so no call is recorded at this price
         "bars": n,
@@ -724,6 +727,7 @@ def run(args):
 
     with ThreadPoolExecutor(WORKERS) as pool:
         results = list(pool.map(safe, universe))
+    nse_bars.clear()      # the NSE files fetched for any short Yahoo history are no longer needed
     records = sorted((x for x in results if "error" not in x), key=lambda x: x["symbol"])
     errors = [x for x in results if "error" in x]
     print(f"{len(records)} analysed, {len(errors)} failed")

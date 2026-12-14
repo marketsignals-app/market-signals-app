@@ -1,7 +1,7 @@
 import json
 import math
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from unittest.mock import patch
 
 from engine import backtest as bt
@@ -776,3 +776,79 @@ class MorePatternTests(unittest.TestCase):
         v[-1] = None
         bars["v"] = v
         self.assertNotIn("Volume surge", {p["name"] for p in patterns.detect_patterns(bars, signals.build_indicators(bars))})
+
+
+class NseFallbackTests(unittest.TestCase):
+    """Rebuilding a too-short Yahoo history from the NSE's end-of-day files."""
+
+    def setUp(self):
+        from engine import nse_bars
+        self.nse = nse_bars
+        nse_bars._days.clear()
+
+    def tearDown(self):
+        self.nse._days.clear()
+
+    @staticmethod
+    def fetcher(rows_by_day):
+        def fetch_day(moment):
+            rows = rows_by_day.get(moment.date().isoformat())
+            return (moment.date().isoformat(), rows) if rows else None
+        return fetch_day
+
+    @staticmethod
+    def row(close, volume=1000.0):
+        return {"open": close - 1, "high": close + 2, "low": close - 2, "close": close, "volume": volume}
+
+    def test_bars_are_rebuilt_from_the_listing_date_skipping_weekends_and_holidays(self):
+        days = {"2026-12-07": {"NEW": self.row(100)}, "2026-12-09": {"NEW": self.row(102)}, "2026-12-10": {"NEW": self.row(104), "OTHER": self.row(5)}}
+        chart = self.nse.rebuild("NEW.NS", "2026-12-07", date(2026, 12, 14), None, None, 3, self.fetcher(days))
+        self.assertEqual(chart["bars"]["d"], ["2026-12-07", "2026-12-09", "2026-12-10"])
+        self.assertEqual(chart["bars"]["c"], [100, 102, 104])
+        self.assertEqual(chart["source"], "nse")
+        self.assertFalse(chart["lagging"])
+        self.assertEqual(chart["meta"]["currency"], "INR")
+
+    def test_a_newer_bar_from_yahoo_joins_the_end_but_an_old_one_does_not_replace_nse(self):
+        days = {"2026-12-10": {"NEW": self.row(104)}, "2026-12-11": {"NEW": self.row(105)}}
+        partial = {"t": [1, 2], "d": ["2026-12-11", "2026-12-14"], "o": [9, 106], "h": [9, 108], "l": [9, 105], "c": [9, 107], "v": [1, 2]}
+        chart = self.nse.rebuild("NEW.NS", "2026-12-10", date(2026, 12, 14), partial, {"market_time": 5}, 3, self.fetcher(days))
+        self.assertEqual(chart["bars"]["d"], ["2026-12-10", "2026-12-11", "2026-12-14"])
+        self.assertEqual(chart["bars"]["c"], [104, 105, 107])
+        self.assertEqual(chart["meta"]["market_time"], 5)
+
+    def test_too_few_bars_or_a_stock_that_needs_a_long_history_returns_nothing(self):
+        days = {"2026-12-10": {"NEW": self.row(104)}}
+        self.assertIsNone(self.nse.rebuild("NEW.NS", "2026-12-10", date(2026, 12, 14), None, None, 5, self.fetcher(days)))
+        self.assertIsNone(self.nse.rebuild("NEW.NS", None, date(2026, 12, 14), None, None, 60, self.fetcher(days)))
+        self.assertIsNone(self.nse.rebuild("AAPL", None, date(2026, 12, 14), None, None, 5, self.fetcher(days)))
+
+    def test_a_past_session_is_fetched_once_and_today_is_retried_until_published(self):
+        calls = []
+
+        def fetch_day(moment):
+            calls.append(moment.date().isoformat())
+            return None
+        for _ in range(2):
+            self.nse.rebuild("NEW.NS", "2026-12-11", date(2026, 12, 14), None, None, 1, fetch_day)
+        self.assertEqual(calls.count("2026-12-11"), 1)
+        self.assertEqual(calls.count("2026-12-14"), 2)
+
+    def test_clear_drops_every_downloaded_session(self):
+        days = {"2026-12-10": {"NEW": self.row(104)}}
+        self.nse.rebuild("NEW.NS", "2026-12-10", date(2026, 12, 14), None, None, 1, self.fetcher(days))
+        self.assertTrue(self.nse._days)
+        self.nse.clear()
+        self.assertEqual(self.nse._days, {})
+
+    def test_fallback_raises_the_original_error_when_it_cannot_help(self):
+        error = fetch.ShortSeriesError("NEW.NS: only 1 usable bars")
+        with self.assertRaises(fetch.ShortSeriesError) as caught:
+            self.nse.fallback(error, "NEW.NS", "2026-12-10", date(2026, 12, 14), 5, self.fetcher({}))
+        self.assertIs(caught.exception, error)
+
+    def test_a_short_clean_chart_carries_what_yahoo_returned(self):
+        with self.assertRaises(fetch.ShortSeriesError) as caught:
+            fetch.clean_chart(FetchTests("short_payload").short_payload(3), "T", 10)
+        self.assertEqual(len(caught.exception.bars["c"]), 3)
+        self.assertIn("currency", caught.exception.meta)
