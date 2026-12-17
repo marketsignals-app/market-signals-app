@@ -46,3 +46,14 @@
 {"days_held":13,"excess_pct":-5.55,"exit_price":313.2088,"id":"7e3cf0139152","max_gain_pct":2.58,"max_loss_pct":-5.32,"outcome":"stop","resolved_date":"2026-12-16","return_pct":-5.32,"type":"outcome"}
 {"days_held":5,"excess_pct":-4.23,"exit_price":189.9042,"id":"8586cea646ec","max_gain_pct":1.09,"max_loss_pct":-6.19,"outcome":"stop","resolved_date":"2026-12-16","return_pct":-5.37,"type":"outcome"}
 {"days_held":20,"excess_pct":4.44,"exit_price":282.0,"id":"d74c181b88cb","max_gain_pct":3.07,"max_loss_pct":-4.7,"outcome":"expired","resolved_date":"2026-12-17","return_pct":2.98,"type":"outcome"}
+{"days_held":20,"excess_pct":0.09,"exit_price":814.0,"id":"8dd25579c936","max_gain_pct":3.89,"max_loss_pct":-4.0,"outcome":"expired","resolved_date":"2026-12-17","return_pct":-1.62,"type":"outcome"}
+{"days_held":20,"excess_pct":6.55,"exit_price":9270.0,"id":"2aa348e39404","max_gain_pct":5.87,"max_loss_pct":-2.11,"outcome":"expired","resolved_date":"2026-12-17","return_pct":4.84,"type":"outcome"}
+{"days_held":20,"excess_pct":4.57,"exit_price":436.5,"id":"dc9be809b211","max_gain_pct":3.3,"max_loss_pct":-3.56,"outcome":"expired","resolved_date":"2026-12-17","return_pct":2.86,"type":"outcome"}
+{"days_held":20,"excess_pct":8.49,"exit_price":2258.0,"id":"69d6333e787c","max_gain_pct":12.38,"max_loss_pct":-5.05,"outcome":"expired","resolved_date":"2026-12-17","return_pct":10.2,"type":"outcome"}
+{"days_held":20,"excess_pct":5.95,"exit_price":295.05,"id":"562654874fe6","max_gain_pct":8.03,"max_loss_pct":-1.64,"outcome":"expired","resolved_date":"2026-12-17","return_pct":4.24,"type":"outcome"}
+{"days_held":20,"excess_pct":7.83,"exit_price":33.92,"id":"6025069fb1a0","max_gain_pct":8.08,"max_loss_pct":-3.42,"outcome":"expired","resolved_date":"2026-12-17","return_pct":6.12,"type":"outcome"}
+{"days_held":20,"excess_pct":-5.0,"exit_price":203.36,"id":"d8d06aa99408","max_gain_pct":7.47,"max_loss_pct":-6.22,"outcome":"expired","resolved_date":"2026-12-17","return_pct":-3.29,"type":"outcome"}
+{"days_held":20,"excess_pct":-9.34,"exit_price":180.588,"id":"0d7f023f0d56","max_gain_pct":0.23,"max_loss_pct":-8.62,"outcome":"stop","resolved_date":"2026-12-17","return_pct":-7.63,"type":"outcome"}
+{"days_held":19,"excess_pct":-9.46,"exit_price":44.5344,"id":"485cd2b1e7a0","max_gain_pct":2.29,"max_loss_pct":-9.45,"outcome":"stop","resolved_date":"2026-12-17","return_pct":-8.89,"type":"outcome"}
+{"days_held":9,"excess_pct":-7.49,"exit_price":44.9688,"id":"41b928f2ec31","max_gain_pct":0.6,"max_loss_pct":-9.1,"outcome":"stop","resolved_date":"2026-12-17","return_pct":-7.64,"type":"outcome"}
+{"days_held":4,"excess_pct":-11.43,"exit_price":122.8828,"id":"cea4507f8d30","max_gain_pct":0.0,"max_loss_pct":-9.45,"outcome":"stop","resolved_date":"2026-12-17","return_pct":-10.42,"type":"outcome"}
